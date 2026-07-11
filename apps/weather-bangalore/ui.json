@@ -1,0 +1,87 @@
+{
+  "theme": "hearth",
+  "background": "bg",
+  "widgets": [
+    { "type": "rect", "x": 0, "y": 0, "w": 176, "h": 2, "color": "accent" },
+    { "type": "panel", "x": 12, "y": 10, "w": 152, "h": 28, "accent_edge": true },
+    {
+      "type": "text",
+      "id": "title",
+      "x": 20,
+      "y": 16,
+      "w": 136,
+      "max_h": 14,
+      "font": "bold12",
+      "bind": "title",
+      "color": "text_primary"
+    },
+    {
+      "type": "text",
+      "id": "condition",
+      "x": 12,
+      "y": 46,
+      "w": 152,
+      "max_h": 14,
+      "font": "normal8",
+      "bind": "condition",
+      "color": "text_secondary"
+    },
+    {
+      "type": "text",
+      "id": "temp",
+      "x": 12,
+      "y": 64,
+      "w": 152,
+      "max_h": 28,
+      "font": "mono20",
+      "bind": "temp",
+      "color_bind": "temp_color"
+    },
+    { "type": "divider", "x": 12, "y": 98, "w": 152 },
+    {
+      "type": "text",
+      "id": "feels",
+      "x": 12,
+      "y": 106,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "feels",
+      "color": "text_muted"
+    },
+    {
+      "type": "text",
+      "id": "humidity",
+      "x": 12,
+      "y": 122,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "humidity",
+      "color": "text_muted"
+    },
+    {
+      "type": "text",
+      "id": "wind",
+      "x": 12,
+      "y": 138,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "wind",
+      "color": "text_muted"
+    },
+    { "type": "divider", "x": 12, "y": 188, "w": 152 },
+    {
+      "type": "text",
+      "id": "status",
+      "x": 12,
+      "y": 196,
+      "w": 152,
+      "max_h": 14,
+      "font": "normal8",
+      "bind": "status",
+      "color_bind": "status_color"
+    }
+  ]
+}

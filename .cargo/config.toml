@@ -1,0 +1,14 @@
+[target.xtensa-esp32s3-none-elf]
+runner = "espflash flash --monitor --partition-table partitions.csv"
+
+[build]
+target = "xtensa-esp32s3-none-elf"
+
+[env]
+# N8R8 hardware uses octal PSRAM; GPIO33-37 are reserved for it.
+ESP_HAL_CONFIG_PSRAM_MODE = { value = "octal", force = true }
+# LLFF is stable for the internal-only tiled design on esp-alloc 0.9.0.
+ESP_ALLOC_CONFIG_HEAP_ALGORITHM = { value = "LLFF", force = true }
+
+[unstable]
+build-std = ["core", "alloc"]

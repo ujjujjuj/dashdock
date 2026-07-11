@@ -1,0 +1,10 @@
+{
+  "theme": "hearth",
+  "background": "bg",
+  "widgets": [
+    { "type": "text", "id": "title", "x": 8, "y": 8, "font": "bold12", "bind": "title", "color": "text_primary" },
+    { "type": "text", "id": "status", "x": 8, "y": 32, "font": "normal8", "bind": "status_line", "color_bind": "status_color" },
+    { "type": "text", "id": "body", "x": 8, "y": 56, "font": "normal8", "bind": "body_preview", "color_bind": "body_color" },
+    { "type": "rect", "x": 0, "y": 210, "w": 176, "h": 6, "color_bind": "accent" }
+  ]
+}

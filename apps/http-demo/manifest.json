@@ -1,0 +1,7 @@
+{
+  "id": "http-demo",
+  "version": "1.0.0",
+  "name": "HTTP Demo",
+  "refresh_sec": 30,
+  "apis": ["http.get"]
+}

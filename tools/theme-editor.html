@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>espdisplay — Theme Editor</title>
+  <style>
+    :root {
+      --page-bg: #f4f4f5;
+      --page-fg: #18181b;
+      --card: #ffffff;
+      --border: #e4e4e7;
+      --muted: #71717a;
+      --accent: #2563eb;
+      --radius: 10px;
+      --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font);
+      background: var(--page-bg);
+      color: var(--page-fg);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+
+    header h1 { font-size: 1.125rem; font-weight: 600; }
+    header p { font-size: 0.8125rem; color: var(--muted); margin-top: 0.25rem; }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(280px, 380px) 1fr;
+      gap: 1.25rem;
+      padding: 1.25rem 1.5rem 2rem;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 860px) {
+      main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+    }
+
+    .card h2 {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 0.75rem;
+    }
+
+    label.field {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.35rem 0;
+      border-bottom: 1px solid #f4f4f5;
+      font-size: 0.8125rem;
+    }
+
+    label.field:last-child { border-bottom: none; }
+
+    .field-name { font-family: var(--mono); font-size: 0.75rem; }
+    .field-label { color: var(--muted); font-size: 0.6875rem; }
+
+    input[type="color"] {
+      width: 2.5rem;
+      height: 1.75rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      cursor: pointer;
+      background: #fff;
+    }
+
+    input[type="text"].hex-input {
+      width: 5.5rem;
+      font-family: var(--mono);
+      font-size: 0.6875rem;
+      padding: 0.2rem 0.35rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+    .row:last-child { margin-bottom: 0; }
+
+    select, input[type="text"].name-input {
+      flex: 1;
+      min-width: 8rem;
+      padding: 0.45rem 0.6rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.875rem;
+      background: #fff;
+    }
+
+    button {
+      padding: 0.45rem 0.85rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      font-size: 0.8125rem;
+      cursor: pointer;
+      font-family: var(--font);
+    }
+
+    button:hover { background: #fafafa; }
+
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    button.primary:hover { background: #1d4ed8; }
+
+    button.copied {
+      background: #16a34a;
+      border-color: #16a34a;
+      color: #fff;
+    }
+
+    .preview-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .preview-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    /* 176×220 scaled 2.5× */
+    .device {
+      width: 440px;
+      height: 550px;
+      border-radius: 12px;
+      border: 3px solid #27272a;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.12), inset 0 0 0 1px rgba(255,255,255,0.06);
+      overflow: hidden;
+      position: relative;
+      font-size: 20px;
+    }
+
+    .screen {
+      width: 100%;
+      height: 100%;
+      padding: 25px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .accent-bar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 5px;
+    }
+
+    .panel {
+      border-width: 1px;
+      border-style: solid;
+      border-radius: 4px;
+      padding: 12px 12px 12px 18px;
+      position: relative;
+    }
+
+    .panel-stripe {
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 7px;
+      border-radius: 4px 0 0 4px;
+    }
+
+    .panel-title { font-weight: 700; font-size: 22px; }
+    .panel-sub { font-size: 16px; margin-top: 2px; }
+
+    .time { font-family: var(--mono); font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+
+    .divider { height: 1px; width: 100%; }
+
+    .meta { font-size: 16px; }
+
+    .progress-track {
+      height: 10px;
+      border-radius: 3px;
+      overflow: hidden;
+      margin-top: auto;
+    }
+
+    .progress-fill { height: 100%; width: 62%; border-radius: 3px; }
+
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      font-size: 14px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      border: 1px solid;
+    }
+
+    pre.json-out {
+      font-family: var(--mono);
+      font-size: 0.6875rem;
+      line-height: 1.45;
+      background: #fafafa;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem;
+      overflow: auto;
+      max-height: 280px;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .export-actions {
+      display: flex;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .rgb565 {
+      font-size: 0.6875rem;
+      color: var(--muted);
+      font-family: var(--mono);
+      margin-top: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>espdisplay Theme Editor</h1>
+    <p>176×220 ILI9225 · edit tokens · live preview · export JSON for firmware</p>
+  </header>
+
+  <main>
+    <section>
+      <div class="card" style="margin-bottom: 1rem;">
+        <h2>Preset</h2>
+        <div class="row">
+          <select id="preset"></select>
+          <button type="button" id="resetBtn">Reset</button>
+        </div>
+        <div class="row">
+          <input type="text" class="name-input" id="themeId" placeholder="theme id" value="hearth" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Colors</h2>
+        <div id="colorFields"></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="card preview-wrap">
+        <h2 style="align-self: flex-start;">Preview</h2>
+        <span class="preview-label">176 × 220 scaled 2.5×</span>
+        <div class="device" id="device">
+          <div class="accent-bar" id="pv-accent-bar"></div>
+          <div class="screen" id="pv-screen">
+            <div class="panel" id="pv-panel">
+              <div class="panel-stripe" id="pv-stripe"></div>
+              <div class="panel-title" id="pv-title">Clock</div>
+              <div class="panel-sub" id="pv-sub">Screen 0</div>
+            </div>
+            <div class="time" id="pv-time">14:32:08</div>
+            <div class="meta" id="pv-date">Sunday · syncing…</div>
+            <div class="divider" id="pv-divider"></div>
+            <div class="chips">
+              <span class="chip" id="pv-success">Success</span>
+              <span class="chip" id="pv-warning">Warning</span>
+              <span class="chip" id="pv-danger">Error</span>
+            </div>
+            <div class="progress-track" id="pv-progress-track">
+              <div class="progress-fill" id="pv-progress-fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 1rem;">
+        <h2>Export</h2>
+        <pre class="json-out" id="jsonOut"></pre>
+        <p class="rgb565" id="rgb565Hint"></p>
+        <div class="export-actions">
+          <button type="button" class="primary" id="copyBtn">Copy JSON</button>
+          <button type="button" id="copyRustBtn">Copy Rust snippet</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TOKENS = [
+      { key: "bg", label: "Background" },
+      { key: "surface", label: "Surface / cards" },
+      { key: "surface_raised", label: "Surface raised" },
+      { key: "border", label: "Border" },
+      { key: "border_subtle", label: "Border subtle" },
+      { key: "text_primary", label: "Primary text" },
+      { key: "text_secondary", label: "Secondary text" },
+      { key: "text_muted", label: "Muted text" },
+      { key: "accent", label: "Accent" },
+      { key: "accent_dim", label: "Accent dim" },
+      { key: "success", label: "Success" },
+      { key: "warning", label: "Warning" },
+      { key: "danger", label: "Error / danger" },
+    ];
+
+    const PRESETS = {
+      hearth: {
+        name: "Hearth",
+        mood: "Warm, low-contrast · default",
+        colors: {
+          bg: "#22201D", surface: "#2D2A27", surface_raised: "#35322E",
+          border: "#3A3530", border_subtle: "#332F2B",
+          text_primary: "#ECE7DF", text_secondary: "#AAA49B", text_muted: "#8A847A",
+          accent: "#7AA2F7", accent_dim: "#5E82C8",
+          success: "#8FBF87", warning: "#D8A657", danger: "#D16969",
+        },
+      },
+      slate: {
+        name: "Slate",
+        mood: "VS Code / GitHub",
+        colors: {
+          bg: "#202124", surface: "#2A2D2F", surface_raised: "#323639",
+          border: "#3C4043", border_subtle: "#323538",
+          text_primary: "#E8EAED", text_secondary: "#B0B3B8", text_muted: "#80868B",
+          accent: "#8AB4F8", accent_dim: "#6A94D0",
+          success: "#81C995", warning: "#FDD663", danger: "#F28B82",
+        },
+      },
+      paper: {
+        name: "Paper",
+        mood: "Warm cream e-reader",
+        colors: {
+          bg: "#F2EEDF", surface: "#FFFFFF", surface_raised: "#FAF8F2",
+          border: "#DDD8C8", border_subtle: "#E8E4D6",
+          text_primary: "#2D2D2D", text_secondary: "#666666", text_muted: "#888888",
+          accent: "#5C7AEA", accent_dim: "#4A62C0",
+          success: "#6B9B6B", warning: "#C9A050", danger: "#C06060",
+        },
+      },
+      forest: {
+        name: "Forest",
+        mood: "Nature-inspired",
+        colors: {
+          bg: "#1E2520", surface: "#283129", surface_raised: "#303A31",
+          border: "#354035", border_subtle: "#2E382F",
+          text_primary: "#E5E8E0", text_secondary: "#B5BAB0", text_muted: "#7A8278",
+          accent: "#8FAF7C", accent_dim: "#6F8F5C",
+          success: "#8FAF7C", warning: "#C49A5A", danger: "#B86B6B",
+        },
+      },
+      midnight: {
+        name: "Midnight",
+        mood: "Spacecraft / terminal",
+        colors: {
+          bg: "#15171A", surface: "#20242A", surface_raised: "#282E36",
+          border: "#2A3038", border_subtle: "#232830",
+          text_primary: "#F0F3F5", text_secondary: "#A8B0B8", text_muted: "#6E7680",
+          accent: "#58B7FF", accent_dim: "#3A8FCC",
+          success: "#4EC28D", warning: "#E8B84A", danger: "#E06060",
+        },
+      },
+      neon: {
+        name: "Neon",
+        mood: "Cyber · not for 24/7",
+        colors: {
+          bg: "#111111", surface: "#1A1A1A", surface_raised: "#222222",
+          border: "#333333", border_subtle: "#282828",
+          text_primary: "#FFFFFF", text_secondary: "#CCCCCC", text_muted: "#888888",
+          accent: "#00E5FF", accent_dim: "#BB86FC",
+          success: "#39FF14", warning: "#FFD600", danger: "#FF4444",
+        },
+      },
+    };
+
+    let state = structuredClone(PRESETS.hearth.colors);
+    let activePreset = "hearth";
+
+    const $ = (id) => document.getElementById(id);
+
+    function hexToRgb(hex) {
+      const h = hex.replace("#", "");
+      return {
+        r: parseInt(h.slice(0, 2), 16),
+        g: parseInt(h.slice(2, 4), 16),
+        b: parseInt(h.slice(4, 6), 16),
+      };
+    }
+
+    function rgbToHex(r, g, b) {
+      const c = (v) => Math.max(0, Math.min(255, Math.round(v)));
+      return (
+        "#" +
+        [c(r), c(g), c(b)]
+          .map((v) => v.toString(16).padStart(2, "0"))
+          .join("")
+          .toUpperCase()
+      );
+    }
+
+    function normalizeHex(v) {
+      let h = v.trim().toUpperCase();
+      if (!h.startsWith("#")) h = "#" + h;
+      if (/^#[0-9A-F]{6}$/.test(h)) return h;
+      return null;
+    }
+
+    /** Match firmware rgb565() rounding. */
+    function toRgb565(hex) {
+      const { r, g, b } = hexToRgb(hex);
+      const v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+      return "0x" + v.toString(16).toUpperCase().padStart(4, "0");
+    }
+
+    function previewColors() {
+      return { ...state };
+    }
+
+    function exportJson() {
+      const id = $("themeId").value.trim() || "custom";
+      return JSON.stringify(
+        {
+          id,
+          name: PRESETS[activePreset]?.name || id,
+          colors: { ...state },
+          rgb565: Object.fromEntries(
+            Object.entries(state).map(([k, v]) => [k, toRgb565(v)])
+          ),
+        },
+        null,
+        2
+      );
+    }
+
+    function exportRust() {
+      const id = $("themeId").value.trim() || "custom";
+      const upper = id.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+      const lines = TOKENS.map(({ key }) => {
+        const { r, g, b } = hexToRgb(state[key]);
+        const pad = key.length < 14 ? " " : "";
+        return `        ${key}:${pad} rgb565(${r}, ${g}, ${b}),`;
+      });
+      return `    pub const ${upper}: Self = Self {\n${lines.join("\n")}\n    };`;
+    }
+
+    function applyPreview() {
+      const c = previewColors();
+
+      $("pv-screen").style.background = c.bg;
+      $("pv-screen").style.color = c.text_primary;
+      $("pv-accent-bar").style.background = c.accent;
+      $("pv-panel").style.background = c.bg;
+      $("pv-panel").style.borderColor = c.border_subtle;
+      $("pv-stripe").style.background = c.accent;
+      $("pv-title").style.color = c.text_primary;
+      $("pv-sub").style.color = c.text_secondary;
+      $("pv-time").style.color = c.text_primary;
+      $("pv-date").style.color = c.text_muted;
+      $("pv-divider").style.background = c.border_subtle;
+      $("pv-progress-track").style.background = c.border_subtle;
+      $("pv-progress-fill").style.background = c.accent;
+
+      const chip = (el, bg, fg, border) => {
+        el.style.background = bg + "22";
+        el.style.color = fg;
+        el.style.borderColor = border;
+      };
+      chip($("pv-success"), c.success, c.success, c.success);
+      chip($("pv-warning"), c.warning, c.warning, c.warning);
+      chip($("pv-danger"), c.danger, c.danger, c.danger);
+
+      $("jsonOut").textContent = exportJson();
+      $("rgb565Hint").textContent = "accent → " + toRgb565(c.accent);
+    }
+
+    function loadPreset(id) {
+      activePreset = id;
+      state = structuredClone(PRESETS[id].colors);
+      $("themeId").value = id;
+      $("preset").value = id;
+      syncFieldsFromState();
+      applyPreview();
+    }
+
+    function syncFieldsFromState() {
+      TOKENS.forEach(({ key }) => {
+        const picker = $(`pick-${key}`);
+        const hex = $(`hex-${key}`);
+        if (picker) picker.value = state[key];
+        if (hex) hex.value = state[key];
+      });
+    }
+
+    function buildColorFields() {
+      const root = $("colorFields");
+      TOKENS.forEach(({ key, label }) => {
+        const row = document.createElement("label");
+        row.className = "field";
+        row.innerHTML = `
+          <span>
+            <span class="field-name">${key}</span><br>
+            <span class="field-label">${label}</span>
+          </span>
+          <span style="display:flex;gap:6px;align-items:center;">
+            <input type="text" class="hex-input" id="hex-${key}" maxlength="7" />
+            <input type="color" id="pick-${key}" />
+          </span>
+        `;
+        root.appendChild(row);
+
+        const pick = $(`pick-${key}`);
+        const hex = $(`hex-${key}`);
+
+        pick.addEventListener("input", () => {
+          state[key] = pick.value.toUpperCase();
+          hex.value = state[key];
+          applyPreview();
+        });
+
+        hex.addEventListener("change", () => {
+          const n = normalizeHex(hex.value);
+          if (n) {
+            state[key] = n;
+            pick.value = n;
+            applyPreview();
+          } else {
+            hex.value = state[key];
+          }
+        });
+      });
+    }
+
+    function buildPresetSelect() {
+      const sel = $("preset");
+      Object.entries(PRESETS).forEach(([id, p]) => {
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = `${p.name} — ${p.mood}`;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", () => loadPreset(sel.value));
+    }
+
+    async function copyText(text, btn) {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      const orig = btn.textContent;
+      btn.textContent = "Copied!";
+      btn.classList.add("copied");
+      setTimeout(() => {
+        btn.textContent = orig;
+        btn.classList.remove("copied");
+      }, 1600);
+    }
+
+    $("resetBtn").addEventListener("click", () => loadPreset(activePreset));
+    $("copyBtn").addEventListener("click", () => copyText(exportJson(), $("copyBtn")));
+    $("copyRustBtn").addEventListener("click", () => copyText(exportRust(), $("copyRustBtn")));
+
+    buildPresetSelect();
+    buildColorFields();
+    loadPreset("hearth");
+  </script>
+</body>
+</html>

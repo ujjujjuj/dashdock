@@ -1,0 +1,7 @@
+{
+  "id": "weather-bangalore",
+  "version": "1.0.0",
+  "name": "Bangalore Weather",
+  "refresh_sec": 300,
+  "apis": ["http.get"]
+}

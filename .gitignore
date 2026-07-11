@@ -1,0 +1,42 @@
+# Rust / firmware
+/target/
+**/target/
+*.rs.bk
+
+# ESP build artifacts
+*.elf
+*.bin
+!apps/**/assets/*.bin
+
+# Python (BLE provisioning scripts)
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+ENV/
+
+# Node / Bun (hub server)
+server/node_modules/
+server/.bun/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs & temp files
+*.log
+*.tmp

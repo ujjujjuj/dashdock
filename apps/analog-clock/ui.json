@@ -1,0 +1,60 @@
+{
+  "theme": "hearth",
+  "background": "bg",
+  "widgets": [
+    { "type": "rect", "x": 0, "y": 0, "w": 176, "h": 2, "color": "accent" },
+    {
+      "type": "text",
+      "id": "title",
+      "x": 12,
+      "y": 10,
+      "w": 152,
+      "max_h": 14,
+      "font": "bold12",
+      "bind": "title",
+      "color": "text_primary"
+    },
+    {
+      "type": "text",
+      "id": "label",
+      "x": 12,
+      "y": 24,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "label",
+      "color": "text_secondary"
+    },
+    {
+      "type": "text",
+      "id": "date",
+      "x": 12,
+      "y": 38,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "date",
+      "color": "text_muted"
+    },
+    {
+      "type": "analog_clock",
+      "cx": 88,
+      "cy": 122,
+      "r": 62,
+      "hour_bind": "hour",
+      "minute_bind": "minute",
+      "second_bind": "second"
+    },
+    {
+      "type": "text",
+      "id": "digital",
+      "x": 12,
+      "y": 204,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "digital",
+      "color": "text_muted"
+    }
+  ]
+}

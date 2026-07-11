@@ -1,0 +1,4 @@
+# ESP32-S3-WROOM-1-N8R8 (and most S3 devkits): 8 MB octal PSRAM.
+# If your module has no PSRAM, remove `psram` from esp-hal features and `with_psram()` in main.rs.
+esp-hal:
+  psram-mode: octal

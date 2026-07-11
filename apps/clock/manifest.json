@@ -1,0 +1,7 @@
+{
+  "id": "clock",
+  "version": "1.0.0",
+  "name": "Clock",
+  "refresh_sec": 1,
+  "apis": []
+}

@@ -1,0 +1,65 @@
+{
+  "theme": "hearth",
+  "background": "bg",
+  "widgets": [
+    { "type": "rect", "x": 0, "y": 0, "w": 176, "h": 2, "color": "accent" },
+    { "type": "panel", "x": 12, "y": 10, "w": 152, "h": 36, "accent_edge": true },
+    {
+      "type": "text",
+      "id": "title",
+      "x": 20,
+      "y": 16,
+      "w": 136,
+      "max_h": 14,
+      "font": "bold12",
+      "bind": "title",
+      "color": "text_primary"
+    },
+    {
+      "type": "text",
+      "id": "label",
+      "x": 20,
+      "y": 30,
+      "w": 136,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "label",
+      "color": "text_secondary"
+    },
+    { "type": "divider", "x": 12, "y": 52, "w": 152 },
+    {
+      "type": "text",
+      "id": "date",
+      "x": 12,
+      "y": 58,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "date",
+      "color": "text_muted"
+    },
+    {
+      "type": "text",
+      "id": "time",
+      "x": 12,
+      "y": 74,
+      "w": 152,
+      "max_h": 22,
+      "font": "mono20",
+      "bind": "time",
+      "color": "text_primary"
+    },
+    {
+      "type": "text",
+      "id": "period",
+      "x": 12,
+      "y": 100,
+      "w": 152,
+      "max_h": 12,
+      "font": "normal8",
+      "bind": "period",
+      "color": "text_muted"
+    },
+    { "type": "progress", "x": 12, "y": 208, "w": 152, "h": 4, "bind": "second_progress" }
+  ]
+}

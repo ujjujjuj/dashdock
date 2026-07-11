@@ -1,0 +1,19 @@
+[package]
+name = "rhai-lint"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "rhai-lint"
+path = "src/main.rs"
+
+[dependencies]
+rhai = { version = "1.22.2", default-features = false, features = [
+    "no_std",
+    "sync",
+    "only_i32",
+    "no_float",
+    "no_module",
+] }
+serde_json = "1.0"
