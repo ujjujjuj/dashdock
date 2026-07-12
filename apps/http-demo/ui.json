@@ -1,5 +1,5 @@
 {
-  "theme": "hearth",
+  "theme": "neon",
   "background": "bg",
   "widgets": [
     { "type": "text", "id": "title", "x": 8, "y": 8, "font": "bold12", "bind": "title", "color": "text_primary" },

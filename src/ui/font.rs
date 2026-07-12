@@ -40,7 +40,7 @@ impl FontStyle {
     }
 }
 
-// 8×8 glyphs, 8 bytes per character (row-major, MSB left).
+// Classic 8×8 bitmap font (ASCII 32–126), MSB-left row-major.
 static FONT8X8: [[u8; 8]; 95] = [
     [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // space
     [0x18, 0x3C, 0x3C, 0x18, 0x18, 0x00, 0x18, 0x00], // !
@@ -164,15 +164,11 @@ pub fn draw_text(data: &mut [u8], x: i32, mut y: i32, text: &str, color: u16, st
     let spacing = char_spacing(style);
     let vstep = line_spacing(style);
 
-    // ILI9225 at 0x1030 scans rows right-to-left: draw glyphs LTR but place chars
-    // from high buffer x downward so the string reads correctly on the panel.
-    // Logical x is the left visual edge → anchor col 7 (widest buffer x) at that point.
-    let glyph_left = 7 * scale + if bold { 1 } else { 0 };
     for line in text.split('\n') {
-        let mut cx = FRAME_WIDTH as i32 - 1 - x - glyph_left;
+        let mut cx = x;
         for ch in line.chars() {
             draw_char(data, cx, y, ch, color, scale, bold);
-            cx -= spacing;
+            cx += spacing;
         }
         y += vstep;
     }
@@ -382,6 +378,7 @@ fn draw_char(data: &mut [u8], x: i32, y: i32, ch: char, color: u16, scale: i32, 
     };
     let glyph = &FONT8X8[idx];
     let gh = glyph_height(scale);
+    let last_col = 7;
 
     for row in 0..8i32 {
         let bits = glyph[row as usize];
@@ -391,7 +388,8 @@ fn draw_char(data: &mut [u8], x: i32, y: i32, ch: char, color: u16, scale: i32, 
             if bits & (0x80 >> col) == 0 {
                 continue;
             }
-            let px = x + col as i32 * scale;
+            // panel_x mirrors buffer columns; reverse glyph cols so shapes read correctly.
+            let px = x + (last_col - col) as i32 * scale;
             if scale == 1 && row_h <= 1 {
                 set_pixel(data, px, row_y, color);
                 if bold {
@@ -429,6 +427,12 @@ pub mod pixels {
         VIEWPORT_Y.load(Ordering::Relaxed)
     }
 
+    /// Map logical x (left = 0) to framebuffer x for ILI9225 portrait entry mode 0x1030.
+    #[inline]
+    pub fn panel_x(x: i32) -> i32 {
+        FRAME_WIDTH as i32 - 1 - x
+    }
+
     pub fn set_pixel(data: &mut [u8], x: i32, y: i32, color: u16) {
         if x < 0 || y < 0 || x >= FRAME_WIDTH as i32 || y >= FRAME_HEIGHT as i32 {
             return;
@@ -438,7 +442,8 @@ pub mod pixels {
         if local_y < 0 || local_y >= rows as i32 {
             return;
         }
-        let idx = (local_y as usize * FRAME_WIDTH + x as usize) * 2;
+        let px = panel_x(x) as usize;
+        let idx = (local_y as usize * FRAME_WIDTH + px) * 2;
         let [hi, lo] = color.to_be_bytes();
         data[idx] = hi;
         data[idx + 1] = lo;

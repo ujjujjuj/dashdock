@@ -14,7 +14,7 @@ pub struct UiDescriptor {
 }
 
 fn default_theme() -> String {
-    String::from("hearth")
+    String::from("neon")
 }
 
 #[derive(Debug, Clone, Deserialize)]

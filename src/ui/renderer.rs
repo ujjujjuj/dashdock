@@ -20,7 +20,7 @@ pub struct Renderer;
 
 impl Renderer {
     pub fn draw(frame: &mut FrameBuffer, ui: &UiDescriptor, bindings: &rhai::Map) {
-        let theme = Theme::by_name(&ui.theme);
+        let theme = Theme::resolve_ui(&ui.theme);
         let bg = resolve_token(&theme, &ui.background)
             .or_else(|| parse_hex(&ui.background))
             .unwrap_or(theme.bg);

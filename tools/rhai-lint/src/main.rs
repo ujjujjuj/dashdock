@@ -158,6 +158,20 @@ impl MockCtx {
         map
     }
 
+    fn hub_connected(&self) -> bool {
+        true
+    }
+
+    fn rpc(&self, method: &str, _version: &str, _params_json: &str) -> Map {
+        let mut map = Map::new();
+        map.insert("ok".into(), Dynamic::from(true));
+        map.insert(
+            "body".into(),
+            Dynamic::from(format!("{{\"method\":\"{method}\"}}")),
+        );
+        map
+    }
+
     fn time_synced(&self) -> bool {
         true
     }
@@ -204,6 +218,18 @@ impl CustomType for MockCtx {
                 return map;
             }
             ctx.http_get(url)
+        });
+        builder.with_fn("hub_connected", |ctx: &mut Self| ctx.hub_connected());
+        builder.with_fn("rpc", |ctx: &mut Self, method: &str, version: &str, params_json: &str| {
+            if !ctx.allows("hub.rpc") {
+                let mut map = Map::new();
+                map.insert(
+                    "error".into(),
+                    Dynamic::from("hub.rpc not allowed in manifest"),
+                );
+                return map;
+            }
+            ctx.rpc(method, version, params_json)
         });
     }
 }

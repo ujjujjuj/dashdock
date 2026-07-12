@@ -2,6 +2,7 @@
   "timezone": "Asia/Kolkata",
   "screens": [
     { "display": 0, "app": "weather-bangalore", "rotation": "portrait", "config": { "label": "Bangalore Weather" } },
-    { "display": 1, "app": "clock", "rotation": "portrait", "config": { "label": "Clock" } }
+    { "display": 1, "app": "analog-clock", "rotation": "portrait", "config": { "label": "Analog Clock" } },
+    { "display": 2, "app": "clock", "rotation": "portrait", "config": { "label": "Clock" } }
   ]
 }

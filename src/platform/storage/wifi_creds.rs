@@ -3,13 +3,11 @@
 use alloc::string::String;
 use core::mem::size_of;
 
-use embedded_storage::nor_flash::NorFlash;
-use embedded_storage::{ReadStorage, Storage};
-use esp_bootloader_esp_idf::partitions;
 use esp_storage::FlashStorage;
 
+use super::partition::{self, WIFI_OFFSET};
+
 const MAGIC: u32 = 0x4553_5057; // "ESPW"
-const STORAGE_SUBTYPE: u8 = 0x82;
 
 #[derive(Clone, Debug)]
 pub struct WifiCredentials {
@@ -94,39 +92,19 @@ impl StoredCreds {
     }
 }
 
-fn storage_offset(flash: &mut FlashStorage) -> Option<u32> {
-    let mut pt_mem = [0u8; partitions::PARTITION_TABLE_MAX_LEN];
-    let pt = partitions::read_partition_table(flash, &mut pt_mem).ok()?;
-    for i in 0..pt.len() {
-        let part = pt.get_partition(i).ok()?;
-        if part.raw_subtype() == STORAGE_SUBTYPE {
-            return Some(part.offset());
-        }
-    }
-    None
-}
-
 pub fn load(flash: &mut FlashStorage) -> Option<WifiCredentials> {
-    let offset = storage_offset(flash)?;
     let mut raw = StoredCreds::empty();
-    flash.read(offset, stored_as_bytes_mut(&mut raw)).ok()?;
+    partition::read_at(flash, WIFI_OFFSET, stored_as_bytes_mut(&mut raw)).ok()?;
     raw.to_wifi()
 }
 
 pub fn save(flash: &mut FlashStorage, creds: &WifiCredentials) -> Result<(), &'static str> {
-    let offset = storage_offset(flash).ok_or("storage partition missing")?;
     let stored = StoredCreds::from_wifi(creds)?;
-    let sector = offset & !0xFFF;
-    NorFlash::erase(flash, sector, sector + 0x1000).map_err(|_| "erase failed")?;
-    Storage::write(flash, offset, stored_as_bytes(&stored)).map_err(|_| "write failed")?;
-    Ok(())
+    partition::write_at(flash, WIFI_OFFSET, stored_as_bytes(&stored))
 }
 
 pub fn clear(flash: &mut FlashStorage) -> Result<(), &'static str> {
-    let offset = storage_offset(flash).ok_or("storage partition missing")?;
-    let sector = offset & !0xFFF;
-    NorFlash::erase(flash, sector, sector + 0x1000).map_err(|_| "erase failed")?;
-    Ok(())
+    partition::erase_sector(flash, WIFI_OFFSET)
 }
 
 fn stored_as_bytes(stored: &StoredCreds) -> &[u8] {

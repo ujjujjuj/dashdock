@@ -16,7 +16,7 @@ use crate::platform::storage::wifi_creds::WifiCredentials;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const CONNECT_ATTEMPTS: u32 = 3;
-const LOADER_FRAME_MS: u64 = 80;
+const LOADER_FRAME_MS: u64 = 33;
 
 pub async fn try_connect_sta<B: DisplayBus>(
     creds: &WifiCredentials,

@@ -2,6 +2,7 @@
 
 pub mod connect;
 pub mod hub;
+pub mod hub_events;
 pub mod slot;
 pub mod stack;
 pub mod wifi;

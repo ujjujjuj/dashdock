@@ -1,20 +1,33 @@
-//! Boot / provisioning screens — design-system layout on all four panels.
+//! Boot / provisioning screens — neutral loader + themed info panels.
 
 use alloc::string::String;
 
 use crate::drivers::frame::{self, FrameBuffer, FRAME_HEIGHT, FRAME_WIDTH, TILE_HEIGHT};
+use crate::drivers::ili9225::commands::rgb565;
 use crate::drivers::ili9225::Ili9225;
 use crate::drivers::spi_dma::DisplayBus;
-use crate::ui::components::{draw_divider, draw_panel, draw_progress};
+use crate::ui::brand::{self, LOGO_PORTRAIT};
+use crate::ui::components::{draw_divider, draw_panel};
 use crate::ui::font::pixels::{fill_rect, fill_screen};
 use crate::ui::font::{self, FontStyle};
 use crate::ui::primitives::{draw_circle, draw_line, draw_tick, fill_circle};
-use crate::ui::theme::layout::{ACCENT_BAR_H, CONTENT_W, GAP, MARGIN_H, MARGIN_V, PROGRESS_H};
+use crate::ui::theme::layout::{ACCENT_BAR_H, CONTENT_W, GAP, MARGIN_H, MARGIN_V};
 use crate::ui::theme::Theme;
 
 const SPINNER_CX: i32 = 88;
 const SPINNER_CY: i32 = 112;
-const SPINNER_R: i32 = 26;
+const SPINNER_R: i32 = 28;
+
+/// Boot loader palette — dashdock brand surface, not hub theme.
+const BRAND_BG: u16 = rgb565(11, 15, 20);
+const SPINNER_HEAD: u16 = rgb565(255, 255, 255);
+const SPINNER_TRAIL_BRIGHT: u16 = rgb565(190, 190, 190);
+const SPINNER_TRAIL_MID: u16 = rgb565(110, 110, 110);
+const SPINNER_TRAIL_DIM: u16 = rgb565(48, 48, 48);
+const SPINNER_SEGMENTS: i32 = 24;
+const LOADER_SPINNER_CX: i32 = 88;
+const LOADER_SPINNER_CY: i32 = 198;
+const LOADER_SPINNER_R: i32 = 14;
 
 /// Unified WiFi boot loader — one screen from radio start through app handoff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,13 +75,12 @@ impl WifiBootLoader {
     }
 }
 
-/// Solid dark frame on every panel — call right after display init to avoid white flash.
+/// Solid black frame on every panel — call right after display init to avoid white flash.
 pub fn blank_all_dark<B: DisplayBus>(displays: &mut [Ili9225<B>; 4]) {
-    let theme = Theme::DEFAULT;
     for y in (0..FRAME_HEIGHT).step_by(TILE_HEIGHT) {
         crate::ui::font::pixels::set_viewport_y(y as i32);
         frame::with_ui_frame(|frame| {
-            fill_screen(&mut frame.data, theme.bg);
+            fill_screen(&mut frame.data, BRAND_BG);
             blit_all(displays, frame);
         });
     }
@@ -76,29 +88,13 @@ pub fn blank_all_dark<B: DisplayBus>(displays: &mut [Ili9225<B>; 4]) {
 }
 
 pub fn show_all<B: DisplayBus>(displays: &mut [Ili9225<B>; 4]) {
-    draw_info_screen(
-        displays,
-        "Setup required",
-        InfoAccent::Accent,
-        "Connect to Bluetooth",
-        "Device name: espdisplay",
-        "Use the app to configure WiFi.",
-        0,
-    );
+    draw_provisioning_screen(displays);
     log::info!("setup screen blitted to all displays");
 }
 
 pub fn show_retry<B: DisplayBus>(displays: &mut [Ili9225<B>; 4]) {
-    draw_info_screen(
-        displays,
-        "WiFi failed",
-        InfoAccent::Warning,
-        "Could not connect",
-        "Saved credentials did not work.",
-        "Connect to espdisplay via Bluetooth to try again.",
-        0,
-    );
-    log::info!("wifi retry setup screen blitted");
+    draw_provisioning_screen(displays);
+    log::info!("provisioning screen blitted");
 }
 
 pub fn show_connecting<B: DisplayBus>(displays: &mut [Ili9225<B>; 4], ssid: &str) {
@@ -138,106 +134,33 @@ pub fn show_boot_error<B: DisplayBus>(displays: &mut [Ili9225<B>; 4], message: &
 
 fn draw_wifi_loader_frame<B: DisplayBus>(
     displays: &mut [Ili9225<B>; 4],
-    ssid: &str,
+    _ssid: &str,
     phase: WifiBootPhase,
     tick: u32,
     mask: &[bool; 4],
 ) {
     for tile_y in (0..FRAME_HEIGHT).step_by(TILE_HEIGHT) {
         crate::ui::font::pixels::set_viewport_y(tile_y as i32);
-        let theme = Theme::DEFAULT;
         frame::with_ui_frame(|frame| {
-            fill_screen(&mut frame.data, theme.bg);
-
-            fill_rect(
-                &mut frame.data,
-                0,
-                0,
-                CONTENT_W + (MARGIN_H as u32) * 2,
-                ACCENT_BAR_H,
-                theme.accent,
-            );
-
-            draw_panel(
-                &mut frame.data,
-                MARGIN_H,
-                MARGIN_V + 4,
-                CONTENT_W,
-                40,
-                &theme,
-                true,
-            );
-
-            font::draw_text_box(
-                &mut frame.data,
-                MARGIN_H + 10,
-                MARGIN_V + 10,
-                136,
-                12,
-                "Connecting",
-                theme.text_primary,
-                FontStyle::Bold12,
-            );
-            let ssid_line = truncate_ssid(ssid);
-            font::draw_text_box(
-                &mut frame.data,
-                MARGIN_H + 10,
-                MARGIN_V + 26,
-                136,
-                10,
-                &ssid_line,
-                theme.text_secondary,
-                FontStyle::Normal8,
-            );
+            fill_screen(&mut frame.data, BRAND_BG);
+            brand::blit_logo_tile(&mut frame.data, tile_y as i32, LOGO_PORTRAIT);
 
             if phase == WifiBootPhase::Done {
-                draw_success_pulse(&mut frame.data, SPINNER_CX, SPINNER_CY, tick, &theme);
-            } else {
-                draw_arc_spinner(
+                draw_neutral_success(
                     &mut frame.data,
-                    SPINNER_CX,
-                    SPINNER_CY,
-                    SPINNER_R,
+                    LOADER_SPINNER_CX,
+                    LOADER_SPINNER_CY,
                     tick,
-                    &theme,
                 );
-                draw_wifi_rings(&mut frame.data, SPINNER_CX, SPINNER_CY, tick, &theme);
+            } else {
+                draw_neutral_spinner(
+                    &mut frame.data,
+                    LOADER_SPINNER_CX,
+                    LOADER_SPINNER_CY,
+                    LOADER_SPINNER_R,
+                    tick,
+                );
             }
-
-            let status_y = SPINNER_CY + SPINNER_R + 12;
-            font::draw_text_box(
-                &mut frame.data,
-                MARGIN_H,
-                status_y,
-                CONTENT_W as i32,
-                10,
-                loader_status(phase, tick),
-                theme.text_muted,
-                FontStyle::Normal8,
-            );
-
-            draw_phase_steps(
-                &mut frame.data,
-                MARGIN_H,
-                170,
-                CONTENT_W,
-                phase,
-                tick,
-                &theme,
-            );
-
-            draw_divider(&mut frame.data, MARGIN_H, 186, CONTENT_W, &theme);
-
-            let progress = phase_progress(phase, tick);
-            draw_progress(
-                &mut frame.data,
-                MARGIN_H,
-                196,
-                CONTENT_W,
-                PROGRESS_H,
-                progress,
-                &theme,
-            );
 
             blit_masked(displays, frame, mask);
         });
@@ -245,149 +168,103 @@ fn draw_wifi_loader_frame<B: DisplayBus>(
     crate::ui::font::pixels::set_viewport_y(0);
 }
 
-fn loader_status(phase: WifiBootPhase, tick: u32) -> &'static str {
-    match phase {
-        WifiBootPhase::Radio => match (tick / 18) % 2 {
-            0 => "Radio...",
-            _ => "Settings...",
-        },
-        WifiBootPhase::Joining => match (tick / 22) % 3 {
-            0 => "Scanning...",
-            1 => "Joining...",
-            _ => "Auth...",
-        },
-        WifiBootPhase::Online => match (tick / 28) % 2 {
-            0 => "Online...",
-            _ => "Time sync...",
-        },
-        WifiBootPhase::Loading => "Starting...",
-        WifiBootPhase::Done => "Ready",
-    }
-}
-
-fn truncate_ssid(ssid: &str) -> String {
-    const MAX: usize = 16;
-    if ssid.len() <= MAX {
-        return String::from(ssid);
-    }
-    let mut end = MAX.saturating_sub(1);
-    while end > 0 && !ssid.is_char_boundary(end) {
-        end -= 1;
-    }
-    alloc::format!("{}…", &ssid[..end])
-}
-
-fn phase_progress(phase: WifiBootPhase, tick: u32) -> i32 {
-    let base = match phase {
-        WifiBootPhase::Radio => 6,
-        WifiBootPhase::Joining => 28,
-        WifiBootPhase::Online => 58,
-        WifiBootPhase::Loading => 82,
-        WifiBootPhase::Done => 100,
-    };
-    if phase == WifiBootPhase::Done {
-        return 100;
-    }
-    let cap = match phase {
-        WifiBootPhase::Radio => 22,
-        WifiBootPhase::Joining => 52,
-        WifiBootPhase::Online => 78,
-        WifiBootPhase::Loading => 98,
-        WifiBootPhase::Done => 100,
-    };
-    let wobble = ((tick % 24) as i32) * 2;
-    (base + wobble).min(cap)
-}
-
-fn draw_phase_steps(
-    data: &mut [u8],
-    x: i32,
-    y: i32,
-    w: u32,
-    phase: WifiBootPhase,
-    tick: u32,
-    theme: &Theme,
-) {
-    let steps = [
-        WifiBootPhase::Radio,
-        WifiBootPhase::Joining,
-        WifiBootPhase::Online,
-        WifiBootPhase::Loading,
-    ];
-    let gap = 28i32;
-    let start_x = x + (w as i32 - gap * 3) / 2;
-
-    for (i, step) in steps.iter().enumerate() {
-        let cx = start_x + i as i32 * gap;
-        let done = phase_index(phase) > phase_index(*step);
-        let current = phase == *step || (phase == WifiBootPhase::Done && i == 3);
-
-        if done || phase == WifiBootPhase::Done {
-            fill_circle(data, cx, y, 4, theme.success);
-        } else if current {
-            let pulse = if (tick % 16) < 8 { 5 } else { 4 };
-            fill_circle(data, cx, y, pulse, theme.accent);
-            draw_circle(data, cx, y, pulse + 2, theme.accent_dim);
-        } else {
-            fill_circle(data, cx, y, 3, theme.border_subtle);
-        }
-    }
-}
-
-fn phase_index(phase: WifiBootPhase) -> u8 {
-    match phase {
-        WifiBootPhase::Radio => 0,
-        WifiBootPhase::Joining => 1,
-        WifiBootPhase::Online => 2,
-        WifiBootPhase::Loading => 3,
-        WifiBootPhase::Done => 4,
-    }
-}
-
-fn draw_arc_spinner(data: &mut [u8], cx: i32, cy: i32, radius: i32, tick: u32, theme: &Theme) {
-    let segments = 12;
-    let head = (tick % segments as u32) as i32;
-    for trail in 0..segments {
-        let seg = (head - trail).rem_euclid(segments);
+/// Smooth arc spinner — white head with gray trail on black.
+fn draw_neutral_spinner(data: &mut [u8], cx: i32, cy: i32, radius: i32, tick: u32) {
+    let head = ((tick as i32).wrapping_mul(4)) % SPINNER_SEGMENTS;
+    for trail in 0..SPINNER_SEGMENTS {
+        let seg = (head - trail).rem_euclid(SPINNER_SEGMENTS);
         let color = match trail {
-            0 => theme.accent,
-            1 => theme.accent_dim,
-            2 => theme.border,
-            _ => theme.border_subtle,
+            0 => SPINNER_HEAD,
+            1..=2 => SPINNER_TRAIL_BRIGHT,
+            3..=8 => SPINNER_TRAIL_MID,
+            9..=14 => SPINNER_TRAIL_DIM,
+            _ => continue,
         };
-        let deg = seg * 30;
+        let deg = seg * (360 / SPINNER_SEGMENTS);
+        let width = if trail == 0 { 3 } else { 2 };
         draw_tick(
             data,
             cx,
             cy,
-            radius - 6,
+            radius - 10,
             radius,
             deg,
             color,
-            if trail == 0 { 3 } else { 2 },
+            width,
         );
     }
 }
 
-fn draw_wifi_rings(data: &mut [u8], cx: i32, cy: i32, tick: u32, theme: &Theme) {
-    let pulse = (tick % 20) as i32;
-    let inner = 6 + pulse / 8;
-    fill_circle(data, cx, cy, inner, theme.accent);
-
-    let ring = 10 + (pulse % 10);
-    draw_circle(data, cx, cy, ring, theme.border);
-    if pulse > 10 {
-        draw_circle(data, cx, cy, ring + 4, theme.border_subtle);
-    }
+fn draw_neutral_success(data: &mut [u8], cx: i32, cy: i32, tick: u32) {
+    let pulse = (tick % 10) as i32;
+    let glow_r = 16 + pulse / 2;
+    draw_circle(data, cx, cy, glow_r, SPINNER_TRAIL_MID);
+    fill_circle(data, cx, cy, 14, SPINNER_HEAD);
+    draw_line(data, cx - 4, cy + 1, cx - 1, cy + 5, BRAND_BG, 2);
+    draw_line(data, cx - 1, cy + 5, cx + 6, cy - 4, BRAND_BG, 2);
 }
 
-fn draw_success_pulse(data: &mut [u8], cx: i32, cy: i32, tick: u32, theme: &Theme) {
-    let pulse = (tick % 12) as i32;
-    let glow_r = 18 + pulse / 3;
-    draw_circle(data, cx, cy, glow_r, theme.success);
-    fill_circle(data, cx, cy, 16, theme.success);
-    draw_line(data, cx - 7, cy + 1, cx - 1, cy + 8, theme.bg, 2);
-    draw_line(data, cx - 1, cy + 8, cx + 9, cy - 7, theme.bg, 2);
+/// Welcoming BLE provisioning screen — always neon, never alarming.
+fn draw_provisioning_screen<B: DisplayBus>(displays: &mut [Ili9225<B>; 4]) {
+    const TITLE: &str = "Setup required";
+    const BODY: &str = "Please setup the device using the app";
+
+    let theme = Theme::NEON;
+    for tile_y in (0..FRAME_HEIGHT).step_by(TILE_HEIGHT) {
+        crate::ui::font::pixels::set_viewport_y(tile_y as i32);
+        frame::with_ui_frame(|frame| {
+            fill_screen(&mut frame.data, BRAND_BG);
+            brand::blit_logo_tile(&mut frame.data, tile_y as i32, LOGO_PORTRAIT);
+
+            draw_panel(
+                &mut frame.data,
+                MARGIN_H,
+                148,
+                CONTENT_W,
+                58,
+                &theme,
+                true,
+            );
+
+            let title_x = centered_text_x(TITLE, FontStyle::Bold12);
+            font::draw_text_box(
+                &mut frame.data,
+                title_x,
+                156,
+                CONTENT_W as i32,
+                16,
+                TITLE,
+                theme.accent,
+                FontStyle::Bold12,
+            );
+
+            draw_divider(
+                &mut frame.data,
+                MARGIN_H + 8,
+                176,
+                CONTENT_W - 16,
+                &theme,
+            );
+
+            font::draw_text_box(
+                &mut frame.data,
+                MARGIN_H + 8,
+                184,
+                (CONTENT_W - 16) as i32,
+                28,
+                BODY,
+                theme.text_primary,
+                FontStyle::Normal8,
+            );
+
+            blit_all(displays, frame);
+        });
+    }
+    crate::ui::font::pixels::set_viewport_y(0);
+}
+
+fn centered_text_x(text: &str, style: FontStyle) -> i32 {
+    (FRAME_WIDTH as i32 - font::text_width(text, style)) / 2
 }
 
 fn draw_info_screen<B: DisplayBus>(
@@ -490,13 +367,12 @@ fn draw_info_screen<B: DisplayBus>(
             }
 
             if tick > 0 {
-                draw_arc_spinner(
+                draw_neutral_spinner(
                     &mut frame.data,
                     SPINNER_CX,
                     SPINNER_CY,
                     SPINNER_R,
                     tick,
-                    &theme,
                 );
             }
 

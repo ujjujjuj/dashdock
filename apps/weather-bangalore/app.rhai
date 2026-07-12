@@ -11,19 +11,25 @@ fn on_load(ctx) {
     ctx
 }
 
+/// Iterative pipe-split — recursion overflows the ESP main stack after http_get.
 fn field_at(s, n) {
-    if n == 0 {
-        let sep = s.index_of("|");
-        if sep < 0 {
-            return s;
+    let rest = s;
+    let remaining = n;
+    loop {
+        if remaining == 0 {
+            let sep = rest.index_of("|");
+            if sep < 0 {
+                return rest;
+            }
+            return rest[0..sep];
         }
-        return s[0..sep];
+        let sep = rest.index_of("|");
+        if sep < 0 {
+            return "";
+        }
+        rest = rest[sep + 1..];
+        remaining -= 1;
     }
-    let sep = s.index_of("|");
-    if sep < 0 {
-        return "";
-    }
-    field_at(s[sep + 1..], n - 1);
 }
 
 fn temp_color(celsius) {

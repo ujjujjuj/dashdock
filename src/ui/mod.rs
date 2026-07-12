@@ -1,3 +1,4 @@
+pub mod brand;
 pub mod color;
 pub mod components;
 pub mod descriptor;

@@ -12,9 +12,12 @@ use crate::ui::renderer::Renderer;
 
 use super::app_runtime::AppRuntime;
 use super::config::{DeviceConfig, ScreenSlot};
+use super::config_apply;
 use super::diag;
 use super::embedded::DEVICE_JSON;
 use super::rhai_bridge::make_engine;
+use super::storage::device_config as config_store;
+use super::storage::slot as flash_slot;
 use super::wall_clock;
 
 const NUM_DISPLAYS: usize = 4;
@@ -39,14 +42,23 @@ pub struct PrecompiledScreens {
 
 impl PrecompiledScreens {
     pub fn from_device_json() -> Result<Self, String> {
-        log::info!("screen manager: parsing device.json");
-        let config = DeviceConfig::parse(DEVICE_JSON).map_err(|e| alloc::format!("config: {e}"))?;
-        config.validate().map_err(|e| alloc::format!("{e}"))?;
+        Self::from_json(DEVICE_JSON)
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        log::info!("screen manager: parsing device config");
+        let config = DeviceConfig::parse(json).map_err(|e| alloc::format!("config: {e}"))?;
+        config.validate_boot().map_err(|e| alloc::format!("{e}"))?;
         Self::from_config(&config)
     }
 
     pub fn from_config(config: &DeviceConfig) -> Result<Self, String> {
-        let (slots, engine) = precompile_slots(config)?;
+        if let Some(theme) = &config.theme {
+            crate::ui::theme::Theme::set_global_theme(theme);
+            crate::ui::theme::Theme::remember_preference(theme);
+        }
+        let engine = make_engine();
+        let slots = precompile_slots(config, &engine)?;
         Ok(Self {
             engine,
             slots,
@@ -84,8 +96,158 @@ impl ScreenManager {
         Ok(PrecompiledScreens::from_device_json()?.into_manager())
     }
 
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        Ok(PrecompiledScreens::from_json(json)?.into_manager())
+    }
+
     pub fn from_config(config: &DeviceConfig) -> Result<Self, String> {
         Ok(PrecompiledScreens::from_config(config)?.into_manager())
+    }
+
+    /// Apply a hub `set_config` payload if one was queued by `hub_events`.
+    pub fn apply_pending_config<'d, 'bus>(
+        &mut self,
+        displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS],
+    ) {
+        let Some(json) = config_apply::take() else {
+            return;
+        };
+        if let Err(e) = self.reload_from_json(&json, displays) {
+            log::error!("config: apply failed: {}", e);
+        }
+    }
+
+    /// Hub SSE poll hook — apply deferred config and repaint on theme-only pushes.
+    pub fn poll_hub_updates<'d, 'bus>(
+        &mut self,
+        displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS],
+    ) {
+        self.apply_pending_config(displays);
+        if crate::ui::theme::Theme::take_redraw_request() {
+            for slot in self.slots.iter_mut().flatten() {
+                slot.dirty = true;
+            }
+            self.repaint_all(displays);
+        }
+    }
+
+    /// Hot-reload full device config from JSON (hub push or flash cache).
+    pub fn reload_from_json<'d, 'bus>(
+        &mut self,
+        json: &str,
+        displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS],
+    ) -> Result<(), String> {
+        let config = DeviceConfig::parse(json).map_err(|e| alloc::format!("config: {e}"))?;
+        config.validate().map_err(|e| alloc::format!("{e}"))?;
+        if config.screens.is_empty() {
+            self.apply_metadata_only(&config, displays)?;
+            return Ok(());
+        }
+        config.validate_boot().map_err(|e| alloc::format!("{e}"))?;
+        self.reload_from_config(&config, displays)?;
+        let active = self.slots.iter().filter(|s| s.is_some()).count();
+        if config.screens.len() < active {
+            if let Some(json) = patch_cached_theme_json(&config) {
+                let _ = flash_slot::with_flash(|flash| config_store::save(flash, &json));
+                log::info!("config: partial hub config — local screens preserved in flash");
+            }
+        } else {
+            let _ = flash_slot::with_flash(|flash| config_store::save(flash, json));
+        }
+        log::info!("config: applied and cached");
+        Ok(())
+    }
+
+    fn reload_from_config<'d, 'bus>(
+        &mut self,
+        config: &DeviceConfig,
+        displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS],
+    ) -> Result<(), String> {
+        self.apply_config_metadata(config);
+
+        if screen_layout_matches(&self.slots, config) {
+            log::info!("config: screens unchanged — theme/timezone only");
+            for slot in self.slots.iter_mut().flatten() {
+                slot.dirty = true;
+            }
+            self.repaint_all(displays);
+            return Ok(());
+        }
+
+        let mut new_slots = precompile_slots(config, &self.engine)?;
+        for idx in 0..NUM_DISPLAYS {
+            if new_slots[idx].is_none() && !config_mentions_display(config, idx) {
+                new_slots[idx] = self.slots[idx].take();
+            }
+        }
+        for idx in 0..NUM_DISPLAYS {
+            if new_slots[idx].is_none() && config_mentions_display(config, idx) {
+                blank_display(displays, idx);
+            }
+        }
+        self.slots = new_slots;
+        self.apply_rotations(displays);
+        self.blank_inactive(displays);
+
+        let boot_secs = self.boot_secs();
+        let time_secs = wall_clock::local_secs_of_day(boot_secs);
+        for (idx, slot) in self.slots.iter_mut().enumerate() {
+            let Some(screen) = slot else {
+                continue;
+            };
+            if screen.runtime.is_some() && screen.bootstrapped {
+                screen.dirty = true;
+                crate::drivers::frame::with_ui_frame(|frame| {
+                    blit_screen(frame, displays, idx, screen);
+                });
+                continue;
+            }
+            screen.bootstrapped = false;
+            screen.dirty = true;
+            match screen.ensure_runtime(&self.engine) {
+                Ok(()) => {
+                    if let Some(rt) = screen.runtime.as_mut() {
+                        let _ = rt.on_load(&self.engine, boot_secs, time_secs);
+                    }
+                    screen.bootstrapped = true;
+                }
+                Err(e) => {
+                    screen.bootstrapped = true;
+                    screen.last_error = Some(e);
+                }
+            }
+            crate::drivers::frame::with_ui_frame(|frame| {
+                blit_screen(frame, displays, idx, screen);
+            });
+        }
+        Ok(())
+    }
+
+    fn apply_config_metadata(&mut self, config: &DeviceConfig) {
+        self.timezone = config.timezone.clone();
+        if let Some(theme) = &config.theme {
+            crate::ui::theme::Theme::set_global_theme(theme);
+            crate::ui::theme::Theme::remember_preference(theme);
+        }
+    }
+
+    /// Theme/timezone hub patch — leaves screen slots untouched.
+    fn apply_metadata_only<'d, 'bus>(
+        &mut self,
+        config: &DeviceConfig,
+        displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS],
+    ) -> Result<(), String> {
+        self.apply_config_metadata(config);
+        for slot in self.slots.iter_mut().flatten() {
+            slot.dirty = true;
+        }
+        self.repaint_all(displays);
+        if let Some(json) = patch_cached_theme_json(config) {
+            let _ = flash_slot::with_flash(|flash| config_store::save(flash, &json));
+            log::info!("config: theme cached ({} bytes)", json.len());
+        }
+        log::info!("config: theme/timezone applied (screens unchanged)");
+        Ok(())
     }
 
     /// Apply per-display rotation from `device.json` (call after `init_registers`).
@@ -252,6 +414,7 @@ impl ScreenManager {
 
     /// One render cycle — also used from the async main loop alongside BLE/WiFi.
     pub fn tick_once<'d, 'bus>(&mut self, displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS]) {
+        self.poll_hub_updates(displays);
         wall_clock::maybe_sync_retry(&self.timezone, 15);
 
         let boot_secs = self.boot_secs();
@@ -394,6 +557,73 @@ fn boot_priority(app_id: &str) -> u8 {
     }
 }
 
+/// True when hub `set_config` differs only in theme/timezone (screens unchanged).
+fn screen_layout_matches(
+    slots: &[Option<ScreenInstance>; NUM_DISPLAYS],
+    config: &DeviceConfig,
+) -> bool {
+    for idx in 0..NUM_DISPLAYS {
+        let want = config
+            .screens
+            .iter()
+            .find(|s| s.display == idx && s.enabled);
+        match (&slots[idx], want) {
+            (None, None) => {}
+            (None, Some(_)) => return false,
+            (Some(_), None) => {
+                if config_mentions_display(config, idx) {
+                    return false;
+                }
+            }
+            (Some(cur), Some(want)) => {
+                if cur.app_id != want.app
+                    || cur.rotation != want.rotation()
+                    || cur.screen_config != want.config
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn config_mentions_display(config: &DeviceConfig, idx: usize) -> bool {
+    config.screens.iter().any(|s| s.display == idx)
+}
+
+fn blank_display<'d, 'bus>(displays: &mut [Display<'d, 'bus>; NUM_DISPLAYS], idx: usize) {
+    use crate::ui::font::pixels::fill_screen;
+    use crate::ui::theme::Theme;
+
+    let bg = Theme::resolve_ui("neon").bg;
+    for y in (0..FRAME_HEIGHT).step_by(TILE_HEIGHT) {
+        let rows = (FRAME_HEIGHT - y).min(TILE_HEIGHT);
+        crate::drivers::frame::with_ui_frame(|frame| {
+            fill_screen(&mut frame.data, bg);
+            displays[idx].blit_rows(y as u16, &frame.data[..rows * FRAME_WIDTH * 2]);
+        });
+    }
+    log::info!("Display {} blanked (config removed)", idx);
+}
+
+fn patch_cached_theme_json(config: &DeviceConfig) -> Option<String> {
+    let cached = flash_slot::with_flash(config_store::load)?;
+    let mut value = serde_json::from_str::<serde_json::Value>(&cached).ok()?;
+    let obj = value.as_object_mut()?;
+    if let Some(theme) = &config.theme {
+        obj.insert(
+            alloc::string::String::from("theme"),
+            serde_json::Value::String(theme.clone()),
+        );
+    }
+    obj.insert(
+        alloc::string::String::from("timezone"),
+        serde_json::Value::String(config.timezone.clone()),
+    );
+    serde_json::to_string(&value).ok()
+}
+
 /// Compile largest / HTTP-heavy apps first while internal DRAM is still free.
 fn compile_priority(app_id: &str) -> u8 {
     match app_id {
@@ -406,7 +636,8 @@ fn compile_priority(app_id: &str) -> u8 {
 
 fn precompile_slots(
     config: &DeviceConfig,
-) -> Result<([Option<ScreenInstance>; NUM_DISPLAYS], Engine), String> {
+    engine: &Engine,
+) -> Result<[Option<ScreenInstance>; NUM_DISPLAYS], String> {
     let mut slots: [Option<ScreenInstance>; NUM_DISPLAYS] = [None, None, None, None];
 
     for slot in &config.screens {
@@ -431,9 +662,6 @@ fn precompile_slots(
     log::info!("screen manager: rhai compile");
     diag::log_heap("pre-compile");
 
-    // Rhai stays internal. The renderer uses a small reusable tile instead of
-    // a 75 KiB full-screen buffer to preserve the WiFi reserve.
-    let engine = make_engine();
     let mut compiled_count = 0;
     for &idx in &pending {
         let result = {
@@ -458,5 +686,5 @@ fn precompile_slots(
     }
 
     log::info!("screen manager: {} apps pre-compiled", compiled_count);
-    Ok((slots, engine))
+    Ok(slots)
 }

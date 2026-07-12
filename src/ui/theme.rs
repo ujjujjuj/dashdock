@@ -1,6 +1,13 @@
 //! Design tokens — semantic colors and layout for 176×220 dashboards.
 //!
-//! Six built-in themes; **Hearth** is the default (warm, low-contrast, 24/7 friendly).
+//! Six built-in themes; **Neon** is the default (high-contrast cyber).
+
+use alloc::string::String;
+
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use critical_section::Mutex;
 
 use crate::drivers::ili9225::commands::rgb565;
 
@@ -110,34 +117,76 @@ impl Theme {
         danger: rgb565(224, 96, 96),
     };
 
-    /// Neon — high-contrast cyber (not for 24/7 use).
+    /// Neon — dashdock brand cyber (not for 24/7 use).
     pub const NEON: Self = Self {
-        bg: rgb565(17, 17, 17),
-        surface: rgb565(26, 26, 26),
-        surface_raised: rgb565(34, 34, 34),
-        border: rgb565(51, 51, 51),
-        border_subtle: rgb565(40, 40, 40),
+        bg: rgb565(11, 15, 20),
+        surface: rgb565(18, 24, 32),
+        surface_raised: rgb565(24, 32, 42),
+        border: rgb565(40, 52, 68),
+        border_subtle: rgb565(30, 40, 52),
         text_primary: rgb565(255, 255, 255),
-        text_secondary: rgb565(204, 204, 204),
-        text_muted: rgb565(136, 136, 136),
-        accent: rgb565(0, 229, 255),
-        accent_dim: rgb565(187, 134, 252),
+        text_secondary: rgb565(200, 210, 220),
+        text_muted: rgb565(120, 132, 148),
+        accent: rgb565(77, 163, 255),
+        accent_dim: rgb565(56, 120, 200),
         success: rgb565(57, 255, 20),
         warning: rgb565(255, 214, 0),
         danger: rgb565(255, 68, 68),
     };
 
-    pub const DEFAULT: Self = Self::HEARTH;
+    pub const DEFAULT: Self = Self::NEON;
+
+    /// Hub-pushed theme override (e.g. user picks theme on phone).
+    pub fn set_global_theme(name: &str) {
+        critical_section::with(|cs| {
+            *GLOBAL_THEME.borrow_ref_mut(cs) = Some(String::from(name));
+        });
+        REDRAW_ALL.store(true, Ordering::Relaxed);
+    }
+
+    /// Persist hub-selected theme in RAM (flash KV hook later).
+    pub fn remember_preference(name: &str) {
+        critical_section::with(|cs| {
+            *SAVED_THEME.borrow_ref_mut(cs) = Some(String::from(name));
+        });
+        log::info!("theme: preference saved ({})", name);
+    }
+
+    pub fn saved_preference() -> Option<String> {
+        critical_section::with(|cs| SAVED_THEME.borrow_ref(cs).clone())
+    }
+
+    pub fn apply_saved_preference() {
+        if let Some(name) = Self::saved_preference() {
+            Self::set_global_theme(&name);
+        }
+    }
+
+    pub fn global_theme_name() -> Option<String> {
+        critical_section::with(|cs| GLOBAL_THEME.borrow_ref(cs).clone())
+    }
+
+    pub fn take_redraw_request() -> bool {
+        REDRAW_ALL.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn resolve_ui(ui_theme: &str) -> Self {
+        if let Some(name) = Self::global_theme_name() {
+            Self::by_name(&name)
+        } else {
+            Self::by_name(ui_theme)
+        }
+    }
 
     pub fn by_name(name: &str) -> Self {
         match name {
-            "hearth" | "" => Self::HEARTH,
+            "hearth" => Self::HEARTH,
+            "" | "neon" => Self::NEON,
             "slate" | "dark" => Self::SLATE,
             "paper" | "pastel" => Self::PAPER,
             "forest" => Self::FOREST,
             "midnight" => Self::MIDNIGHT,
-            "neon" => Self::NEON,
-            _ => Self::HEARTH,
+            _ => Self::NEON,
         }
     }
 
@@ -176,3 +225,7 @@ pub mod layout {
     pub const PROGRESS_H: u32 = 4;
     pub const CONTENT_W: u32 = (WIDTH - MARGIN_H * 2) as u32;
 }
+
+static GLOBAL_THEME: Mutex<RefCell<Option<String>>> = Mutex::new(RefCell::new(None));
+static SAVED_THEME: Mutex<RefCell<Option<String>>> = Mutex::new(RefCell::new(None));
+static REDRAW_ALL: AtomicBool = AtomicBool::new(false);

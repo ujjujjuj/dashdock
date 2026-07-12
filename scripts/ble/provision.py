@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive BLE WiFi provisioning for espdisplay."""
+"""Interactive BLE WiFi provisioning for dashdock."""
 
 from __future__ import annotations
 

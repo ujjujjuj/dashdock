@@ -13,12 +13,27 @@ Pass this doc to the next agent before continuing work.
 Build a **scriptable 4× ILI9225 dashboard platform** on ESP32-S3:
 
 - Each of 4 displays (176×220 RGB565) runs an independent **app** (not Rust): `manifest.json` + `ui.json` + `app.rhai`
-- Rust is the stable platform: display drivers, Rhai VM, WiFi, BLE provisioning, admin HTTP (planned)
-- **Target UX:** all 4 screens show live apps after boot (currently configured: weather + analog clock + digital clock on displays 0–2)
+- Rust is the stable platform: display drivers, Rhai VM, WiFi, BLE provisioning, **LAN hub client**, on-device admin HTTP (planned)
+- **Target UX:** all 4 screens show live apps after boot (`apps/device.json`: weather + clock on displays 0–1)
 
 See `AGENTS.md` for full architecture, app format, and phase plan.
 
-**Immediate goal (this debugging arc): completed.** WiFi connects and all three assigned apps compile, render, and tick.
+**Immediate goals:** boot/memory/WiFi arc **completed**. LAN hub + admin portal **done** (2026-07-12).
+
+## LAN hub & admin portal (2026-07-12)
+
+Host services (dev machine on same WiFi, default `192.168.1.2:3847`):
+
+| Service | Start | Role |
+|---------|-------|------|
+| Hub server | `./scripts/hub.sh` | ESP SSE (`/hub/events`), RPC (`/hub/rpc`), admin API |
+| Admin UI | `./scripts/admin.sh` | Device list, `change_theme`, live SSE at `/admin/events` |
+
+**ESP:** `hub.rs` (SSE + exp backoff reconnect to 60s), `hub_events.rs` (admin command processors). Main loop calls `poll_hub()`. Default theme **`neon`**; hub `change_theme` sets global override + RAM preference.
+
+**Docs:** `docs/hub-and-admin.md`, `docs/authoring-hub-extensions.md`
+
+**Rhai:** `ctx.rpc(method, version, params_json)` + `ctx.hub_connected()` with `"hub.rpc"` in manifest.
 
 ## Deterministic RAM routing implemented (2026-07-12)
 
@@ -51,7 +66,7 @@ Measured stable heap budget:
 | PSRAM | 8 MB octal, isolated explicit-byte heap; GPIO33–37 reserved |
 | Flash chip | 16 MB; 4 MiB factory slot is 56.98% used, storage at `0x410000` |
 | WiFi (provisioned) | `Airtel_jai_shree_krishna` (stored in flash) |
-| `device.json` | display 0 = `weather-bangalore`, 1 = `analog-clock`, 2 = `clock`, 3 = disabled |
+| `device.json` | display 0 = `weather-bangalore`, 1 = `clock`, 2–3 = disabled |
 
 **Display GPIOs:** SPI2 60 MHz, CS 4–7, DC 40, RST 39, MOSI 41, CLK 42.
 
@@ -290,12 +305,14 @@ Static internal storage:
 
 ## Related docs
 
-- `AGENTS.md` — project architecture, phases, app format, admin API plan
-- `docs/design-system.md` — UI theming
+- `AGENTS.md` — project architecture, phases, app format, hub + on-device admin plan
+- `docs/hub-and-admin.md` — LAN hub server, admin portal, SSE, RPC
+- `docs/authoring-hub-extensions.md` — add RPC methods & admin commands
+- `docs/design-system.md` — UI theming (default `neon`)
 - Prior chat transcript: agent transcript `acee4f26-2664-4524-b5e8-1928c7bb6788` (search: `rhai compile`, `wifi init`, `linkall`)
 
 ---
 
 ## One-line summary for next agent
 
-**Goal achieved:** the dashboard boots 3/3 configured apps with WiFi and live HTTP; credential-free BLE provisioning also boots cleanly. Display CS uses GPIO4–7, the global allocator is internal-only, PSRAM is an isolated plain-byte heap, and the 4 MiB firmware slot is 56.98% used. Measured global-heap reserve is 81 KiB after WiFi init and 68 KiB after network activation.
+**Boot stable:** WiFi + apps + HTTP work; PSRAM isolated; internal heap budget ~68 KiB after network. **Hub layer done:** ESP maintains SSE to Bun hub; admin web UI sends `change_theme` and sees live connect/disconnect. Extend via `docs/authoring-hub-extensions.md`. On-device app upload admin (Phase 3) still planned.

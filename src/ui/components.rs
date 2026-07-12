@@ -54,20 +54,17 @@ pub fn draw_analog_clock(
     fill_circle(data, cx, cy, r, theme.surface);
     draw_circle(data, cx, cy, r, theme.border);
 
-    // Panel mirrors buffer X on blit — negate angles so hands move clockwise on screen.
-    let mirror = |d: i32| (360 - d).rem_euclid(360);
-
     for i in 0..12 {
-        let deg = mirror(i * 30);
+        let deg = i * 30;
         let outer = r - 2;
         let inner = if i % 3 == 0 { r - 10 } else { r - 6 };
         let w = if i % 3 == 0 { 2 } else { 1 };
         draw_tick(data, cx, cy, outer, inner, deg, theme.text_muted, w);
     }
 
-    let h_deg = mirror((hour % 12) * 30 + (minute * 5) / 10);
-    let m_deg = mirror(minute * 6);
-    let s_deg = mirror(second * 6);
+    let h_deg = (hour % 12) * 30 + (minute * 5) / 10;
+    let m_deg = minute * 6;
+    let s_deg = second * 6;
 
     draw_hand(data, cx, cy, r * 5 / 10, h_deg, theme.text_primary, 3);
     draw_hand(data, cx, cy, r * 7 / 10, m_deg, theme.text_secondary, 2);

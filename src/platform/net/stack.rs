@@ -428,7 +428,7 @@ pub fn http_get(url: &str) -> HttpResponse {
 
     let remote = IpEndpoint::new(ip, parsed.port);
     let request = alloc::format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: espdisplay/1.0\r\nConnection: close\r\n\r\n",
+        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: dashdock/1.0\r\nConnection: close\r\n\r\n",
         parsed.path,
         parsed.host
     );
@@ -659,7 +659,7 @@ pub fn http_post_with_type(url: &str, body: &str, content_type: &str) -> HttpRes
     };
 
     let request = alloc::format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: espdisplay/1.0\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: dashdock/1.0\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         parsed.path,
         parsed.host,
         content_type,
@@ -775,6 +775,38 @@ pub fn hub_is_connected() -> bool {
         .unwrap_or(false)
 }
 
+/// Poll the hub TCP socket; returns false and tears down if closed.
+pub fn hub_socket_open() -> bool {
+    let Some(stack) = stack_ptr_mut() else {
+        return false;
+    };
+    unsafe {
+        let stack = &mut *stack;
+        let handle = match stack.hub_handle {
+            Some(h) => h,
+            None => return false,
+        };
+        let mut sockets = SocketSet::new(&mut stack.socket_storage[..]);
+        stack
+            .iface
+            .poll(smoltcp_now(), &mut stack.device, &mut sockets);
+        let socket = sockets.get_mut::<tcp::Socket>(handle);
+        let dead = matches!(
+            socket.state(),
+            tcp::State::Closed | tcp::State::CloseWait
+        );
+        if dead {
+            stack.hub_handle = None;
+            stack.hub_headers_done = false;
+            stack.hub_pending_len = 0;
+            sockets.remove(handle);
+            false
+        } else {
+            true
+        }
+    }
+}
+
 pub fn hub_connect(host: &str, port: u16, path: &str) -> Result<(), &'static str> {
     if !is_active() {
         return Err("network stack inactive");
@@ -788,7 +820,7 @@ pub fn hub_connect(host: &str, port: u16, path: &str) -> Result<(), &'static str
     let ip = resolve_host(host, deadline)?;
 
     let request = alloc::format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: text/event-stream\r\nUser-Agent: espdisplay/1.0\r\nConnection: keep-alive\r\nCache-Control: no-cache\r\n\r\n",
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: text/event-stream\r\nUser-Agent: dashdock/1.0\r\nConnection: keep-alive\r\nCache-Control: no-cache\r\n\r\n",
         path, host
     );
 
@@ -814,6 +846,9 @@ pub fn hub_connect(host: &str, port: u16, path: &str) -> Result<(), &'static str
         }
 
         let mut sent = false;
+        let mut header_buf = [0u8; 1024];
+        let mut header_len = 0usize;
+
         while Instant::now() < deadline {
             stack
                 .iface
@@ -825,10 +860,32 @@ pub fn hub_connect(host: &str, port: u16, path: &str) -> Result<(), &'static str
                 }
             }
             if sent && socket.may_recv() {
-                let mut peek = [0u8; 64];
-                if socket.recv_slice(&mut peek).is_ok() {
-                    let text = core::str::from_utf8(&peek).unwrap_or("");
-                    if text.contains("\r\n\r\n") && text.contains("200") {
+                let mut chunk = [0u8; 256];
+                if let Ok(n) = socket.recv_slice(&mut chunk) {
+                    let room = header_buf.len().saturating_sub(header_len);
+                    let copy = n.min(room);
+                    header_buf[header_len..header_len + copy]
+                        .copy_from_slice(&chunk[..copy]);
+                    header_len += copy;
+                    if let Some(pos) = header_buf[..header_len]
+                        .windows(4)
+                        .position(|w| w == b"\r\n\r\n")
+                    {
+                        let headers = core::str::from_utf8(&header_buf[..header_len + pos])
+                            .unwrap_or("");
+                        if !headers.contains(" 200 ") {
+                            sockets.remove(handle);
+                            return Err("hub handshake not 200");
+                        }
+                        let body_start = pos + 4;
+                        let overflow = header_len.saturating_sub(body_start);
+                        if overflow > 0 {
+                            let copy = overflow.min(stack.hub_pending.len());
+                            stack.hub_pending[..copy].copy_from_slice(
+                                &header_buf[body_start..body_start + copy],
+                            );
+                            stack.hub_pending_len = copy;
+                        }
                         stack.hub_handle = Some(handle);
                         stack.hub_headers_done = true;
                         return Ok(());
@@ -856,9 +913,24 @@ pub fn hub_recv(into: &mut [u8]) -> usize {
 
     unsafe {
         let stack = &mut *stack;
+        let mut total = 0usize;
+
+        if stack.hub_pending_len > 0 {
+            let copy = stack.hub_pending_len.min(into.len());
+            into[..copy].copy_from_slice(&stack.hub_pending[..copy]);
+            if copy < stack.hub_pending_len {
+                stack.hub_pending.copy_within(copy..stack.hub_pending_len, 0);
+            }
+            stack.hub_pending_len -= copy;
+            total += copy;
+            if total >= into.len() {
+                return total;
+            }
+        }
+
         let handle = match stack.hub_handle {
             Some(h) => h,
-            None => return 0,
+            None => return total,
         };
         let mut sockets = SocketSet::new(&mut stack.socket_storage[..]);
         stack
@@ -869,12 +941,11 @@ pub fn hub_recv(into: &mut [u8]) -> usize {
         if socket.state() == tcp::State::Closed {
             stack.hub_handle = None;
             stack.hub_headers_done = false;
-        stack.hub_pending_len = 0;
+            stack.hub_pending_len = 0;
             sockets.remove(handle);
-            return 0;
+            return total;
         }
 
-        let mut total = 0usize;
         let mut chunk = [0u8; 256];
         while total < into.len() && socket.may_recv() {
             match socket.recv_slice(&mut chunk) {

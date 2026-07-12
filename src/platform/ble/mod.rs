@@ -4,4 +4,4 @@ pub mod gatt;
 pub mod protocol;
 
 pub use gatt::run_ble_provisioning;
-pub const DEVICE_NAME: &str = "espdisplay";
+pub const DEVICE_NAME: &str = "dashdock";

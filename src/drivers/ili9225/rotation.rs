@@ -35,17 +35,18 @@ impl Rotation {
         }
     }
 
-    /// ILI9225 entry mode. Portrait variants use software rotation + baseline scan.
+    /// ILI9225 entry mode (matches esp-tft-dma presets).
     pub fn entry_mode(self) -> u16 {
         match self {
-            Self::Portrait | Self::Portrait180 => 0x1030,
+            Self::Portrait => 0x1030,
+            Self::Portrait180 => 0x1000,
             Self::Landscape => 0x1028,
             Self::Landscape180 => 0x1018,
         }
     }
 
     pub fn needs_transform(self) -> bool {
-        !matches!(self, Self::Portrait)
+        !matches!(self, Self::Portrait | Self::Portrait180)
     }
 
     pub fn blit_width(self) -> u16 {

@@ -7,6 +7,7 @@
 *.elf
 *.bin
 !apps/**/assets/*.bin
+!assets/logo_portrait.bin
 
 # Python (BLE provisioning scripts)
 __pycache__/
@@ -17,9 +18,12 @@ __pycache__/
 venv/
 ENV/
 
-# Node / Bun (hub server)
+# Node / Bun (hub server + admin web)
 server/node_modules/
 server/.bun/
+admin/node_modules/
+admin/.bun/
+admin/dist/
 
 # Environment & secrets
 .env

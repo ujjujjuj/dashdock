@@ -1,28 +1,30 @@
 //! Persistent SSE link + versioned RPC client for the LAN hub server.
 
 use alloc::string::{String, ToString};
-use alloc::vec::Vec;
 
 use core::cell::RefCell;
 
 use critical_section::Mutex;
 use esp_hal::time::{Duration, Instant};
+use heapless::Vec as HVec;
 
-use crate::ui::theme;
-
+use super::hub_events;
 use super::stack::{
-    device_id, http_post, hub_connect, hub_disconnect, hub_is_connected, hub_recv, is_active,
-    HttpResponse,
+    http_post, hub_connect, hub_disconnect, hub_is_connected, hub_recv,
+    hub_socket_open, is_active, HttpResponse,
 };
+use crate::platform::storage::device_id;
 
 /// Default hub host — same WiFi LAN as dev machine.
 pub const HUB_HOST: &str = "192.168.1.2";
 pub const HUB_PORT: u16 = 3847;
 
-const SSE_BUF_MAX: usize = 2048;
-const RECONNECT_DELAY: Duration = Duration::from_secs(5);
+const SSE_BUF_MAX: usize = 4096;
+const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
+const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
 
-static SSE_BUF: Mutex<RefCell<Vec<u8>>> = Mutex::new(RefCell::new(Vec::new()));
+static SSE_BUF: Mutex<RefCell<HVec<u8, SSE_BUF_MAX>>> =
+    Mutex::new(RefCell::new(HVec::new()));
 
 #[derive(Clone, Debug)]
 pub struct RpcResponse {
@@ -52,25 +54,27 @@ impl RpcResponse {
 }
 
 struct HubState {
-    next_connect: Instant,
+    next_connect: Option<Instant>,
     connecting: bool,
+    /// Delay before the next reconnect attempt (doubles on failure, max 60s).
+    retry_delay: Duration,
 }
 
 static HUB: Mutex<RefCell<HubState>> = Mutex::new(RefCell::new(HubState {
-    next_connect: Instant::MIN,
+    next_connect: None,
     connecting: false,
+    retry_delay: INITIAL_RECONNECT_DELAY,
 }));
 
 pub fn init() {
     critical_section::with(|cs| {
         let mut hub = HUB.borrow_ref_mut(cs);
-        hub.next_connect = Instant::now();
+        hub.next_connect = Some(Instant::now());
         hub.connecting = false;
+        hub.retry_delay = INITIAL_RECONNECT_DELAY;
     });
     critical_section::with(|cs| {
-        if SSE_BUF.borrow_ref(cs).capacity() == 0 {
-            *SSE_BUF.borrow_ref_mut(cs) = Vec::with_capacity(SSE_BUF_MAX);
-        }
+        SSE_BUF.borrow_ref_mut(cs).clear();
     });
     log::info!("hub: client init ({}:{})", HUB_HOST, HUB_PORT);
 }
@@ -88,7 +92,8 @@ pub fn poll() {
     if !hub_is_connected() {
         let should_try = critical_section::with(|cs| {
             let mut hub = HUB.borrow_ref_mut(cs);
-            if hub.connecting || now < hub.next_connect {
+            let due = hub.next_connect.map(|t| now >= t).unwrap_or(false);
+            if hub.connecting || !due {
                 return false;
             }
             hub.connecting = true;
@@ -99,43 +104,46 @@ pub fn poll() {
             critical_section::with(|cs| {
                 let mut hub = HUB.borrow_ref_mut(cs);
                 hub.connecting = false;
-                if !hub_is_connected() {
-                    hub.next_connect = now + RECONNECT_DELAY;
+                if hub_is_connected() {
+                    reset_retry(&mut hub);
+                } else {
+                    schedule_retry(now, &mut hub);
                 }
             });
         }
         return;
     }
 
+    if !hub_socket_open() {
+        log::warn!("hub: SSE socket closed");
+        force_reconnect(now);
+        return;
+    }
+
     let mut chunk = [0u8; 256];
     let n = hub_recv(&mut chunk);
     if n == 0 {
-        if !hub_is_connected() {
-            log::warn!("hub: SSE disconnected");
-            critical_section::with(|cs| {
-                HUB.borrow_ref_mut(cs).next_connect = now + RECONNECT_DELAY;
-            });
-        }
         return;
     }
 
     critical_section::with(|cs| {
         let mut buf = SSE_BUF.borrow_ref_mut(cs);
-        if buf.len() + n > SSE_BUF_MAX {
-            let drop_len = buf.len() + n - SSE_BUF_MAX;
+        let new_len = buf.len() + n;
+        if new_len > SSE_BUF_MAX {
+            let drop_len = new_len - SSE_BUF_MAX;
             if drop_len < buf.len() {
                 buf.drain(..drop_len);
             } else {
                 buf.clear();
             }
         }
-        buf.extend_from_slice(&chunk[..n]);
+        let _ = buf.extend_from_slice(&chunk[..n]);
         drain_sse_events(&mut buf);
     });
 }
 
 pub fn rpc(method: &str, version: Option<&str>, params_json: &str) -> RpcResponse {
-    let client_id = match device_id() {
+    let client_id = match device_id::get() {
         Some(id) => id,
         None => return RpcResponse::err("device id unavailable"),
     };
@@ -154,7 +162,7 @@ pub fn rpc(method: &str, version: Option<&str>, params_json: &str) -> RpcRespons
 }
 
 fn try_connect() {
-    let client_id = match device_id() {
+    let client_id = match device_id::get() {
         Some(id) => id,
         None => {
             log::warn!("hub: no device id");
@@ -163,9 +171,40 @@ fn try_connect() {
     };
     let path = alloc::format!("/hub/events?client_id={client_id}");
     match hub_connect(HUB_HOST, HUB_PORT, &path) {
-        Ok(()) => log::info!("hub: SSE connected as {}", client_id),
+        Ok(()) => {
+            critical_section::with(|cs| SSE_BUF.borrow_ref_mut(cs).clear());
+            log::info!("hub: SSE connected as {}", client_id);
+        }
         Err(e) => log::warn!("hub: SSE connect failed: {}", e),
     }
+}
+
+fn reset_retry(hub: &mut HubState) {
+    hub.retry_delay = INITIAL_RECONNECT_DELAY;
+    hub.next_connect = None;
+}
+
+fn force_reconnect(now: Instant) {
+    hub_disconnect();
+    critical_section::with(|cs| {
+        SSE_BUF.borrow_ref_mut(cs).clear();
+        schedule_retry(now, &mut HUB.borrow_ref_mut(cs));
+    });
+}
+
+fn schedule_retry(now: Instant, hub: &mut HubState) {
+    let delay = hub.retry_delay;
+    hub.next_connect = Some(now + delay);
+    let next_secs = delay
+        .as_secs()
+        .saturating_mul(2)
+        .min(MAX_RECONNECT_DELAY.as_secs());
+    hub.retry_delay = Duration::from_secs(next_secs);
+    log::info!(
+        "hub: reconnect in {}s (next backoff {}s)",
+        delay.as_secs(),
+        hub.retry_delay.as_secs()
+    );
 }
 
 fn parse_rpc_http(resp: HttpResponse) -> RpcResponse {
@@ -188,34 +227,46 @@ fn parse_rpc_http(resp: HttpResponse) -> RpcResponse {
     }
 }
 
-fn drain_sse_events(buf: &mut Vec<u8>) {
-    while let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
-        let frame = buf.drain(..pos + 2).collect::<Vec<_>>();
-        if let Ok(text) = core::str::from_utf8(&frame) {
+fn drain_sse_events(buf: &mut HVec<u8, SSE_BUF_MAX>) {
+    loop {
+        let slice = buf.as_slice();
+        let Some((pos, delim_len)) = find_sse_frame_end(slice) else {
+            break;
+        };
+        let end = pos + delim_len;
+        if let Ok(text) = core::str::from_utf8(&slice[..pos]) {
             for line in text.lines() {
+                let line = line.trim_end_matches('\r');
                 if let Some(data) = line.strip_prefix("data: ") {
                     handle_sse_data(data.trim());
                 }
             }
         }
+        let tail_len = slice.len() - end;
+        if tail_len == 0 {
+            buf.clear();
+            break;
+        }
+        let mut tail = [0u8; SSE_BUF_MAX];
+        tail[..tail_len].copy_from_slice(&slice[end..]);
+        buf.clear();
+        let _ = buf.extend_from_slice(&tail[..tail_len]);
     }
 }
 
+/// Hono/Bun SSE uses `\r\n\r\n` between events; tolerate bare `\n\n` too.
+fn find_sse_frame_end(slice: &[u8]) -> Option<(usize, usize)> {
+    if let Some(pos) = slice.windows(4).position(|w| w == b"\r\n\r\n") {
+        return Some((pos, 4));
+    }
+    slice
+        .windows(2)
+        .position(|w| w == b"\n\n")
+        .map(|pos| (pos, 2))
+}
+
 fn handle_sse_data(data: &str) {
-    if data.is_empty() {
-        return;
-    }
-    let event_type = json_string(data, "type").unwrap_or_default();
-    match event_type.as_str() {
-        "theme" => {
-            if let Some(name) = json_string(data, "theme") {
-                log::info!("hub: theme -> {}", name);
-                theme::set_global_theme(&name);
-            }
-        }
-        "connected" => log::info!("hub: SSE ready"),
-        _ => log::debug!("hub: event {}", data),
-    }
+    hub_events::dispatch(data);
 }
 
 fn json_string(json: &str, key: &str) -> Option<String> {

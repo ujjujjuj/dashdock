@@ -1,4 +1,4 @@
-//! Rotate portrait frames for landscape mountings (portrait uses draw-time X map).
+//! Rotate portrait frames for landscape mountings (portrait X map is in `pixels::panel_x`).
 
 use crate::drivers::frame::{FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH};
 use crate::drivers::ili9225::rotation::Rotation;

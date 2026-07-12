@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared BLE client helpers for espdisplay provisioning."""
+"""Shared BLE client helpers for dashdock provisioning."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Optional
 
 from bleak import BleakClient, BleakScanner
 
-DEVICE_NAME = os.environ.get("ESPDISPLAY_BLE_NAME", "espdisplay")
+DEVICE_NAME = os.environ.get("DASHDOCK_BLE_NAME", "dashdock")
 
 SERVICE_UUID = "12345678-1234-5678-1234-56789abcdef0"
 WIFI_SCAN_UUID = "12345678-1234-5678-1234-56789abcdef1"

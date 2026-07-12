@@ -3,6 +3,7 @@ pub mod alloc_policy;
 pub mod app_runtime;
 pub mod ble;
 pub mod config;
+pub mod config_apply;
 pub mod diag;
 pub mod embedded;
 pub mod net;

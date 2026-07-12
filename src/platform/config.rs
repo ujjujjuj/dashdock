@@ -15,6 +15,10 @@ use crate::drivers::ili9225::Rotation;
 pub struct DeviceConfig {
     #[serde(default = "default_timezone")]
     pub timezone: String,
+    /// Hub-managed global theme override (optional in embedded `device.json`).
+    #[serde(default)]
+    pub theme: Option<String>,
+    #[serde(default)]
     pub screens: Vec<ScreenSlot>,
 }
 
@@ -54,9 +58,6 @@ impl DeviceConfig {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.screens.is_empty() {
-            return Err("device.json: screens array is empty");
-        }
         for slot in &self.screens {
             if slot.display >= 4 {
                 return Err("device.json: display index must be 0–3");
@@ -66,6 +67,14 @@ impl DeviceConfig {
             }
         }
         Ok(())
+    }
+
+    /// Boot / embedded config must list at least one screen.
+    pub fn validate_boot(&self) -> Result<(), &'static str> {
+        if self.screens.is_empty() {
+            return Err("device.json: screens array is empty");
+        }
+        self.validate()
     }
 }
 

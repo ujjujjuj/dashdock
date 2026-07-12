@@ -6,7 +6,7 @@ export const listThemes: RpcFunction = {
   async handler() {
     return {
       themes: ["hearth", "slate", "paper", "forest", "midnight", "neon"],
-      default: "hearth",
+      default: "neon",
     };
   },
 };

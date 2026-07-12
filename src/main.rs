@@ -8,6 +8,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 extern crate alloc;
 
+use alloc::string::String;
+
 mod drivers;
 mod platform;
 mod ui;
@@ -25,11 +27,15 @@ use platform::ble::run_ble_provisioning;
 use platform::diag;
 use platform::net::slot;
 use platform::net::{
-    activate, init_disconnect_tracking, init_net_state, net_state_mut, poll_stack, prepare_for_ble,
-    provisioning_worker, try_connect_sta, ConnectOutcome,
+    activate, hub_init, init_disconnect_tracking, init_net_state, net_state_mut, poll_hub,
+    poll_stack, prepare_for_ble, provisioning_worker, try_connect_sta, ConnectOutcome,
 };
+use platform::config::DeviceConfig;
+use platform::embedded::DEVICE_JSON;
 use platform::screen_manager::{PrecompiledScreens, ScreenManager};
 use platform::setup_screen::{self, WifiBootPhase};
+use platform::storage::device_config as cached_config;
+use platform::storage::device_id;
 use platform::storage::slot as flash_slot;
 use platform::storage::wifi_creds;
 
@@ -39,6 +45,7 @@ use esp_hal::{
     clock::CpuClock,
     delay::Delay,
     gpio::{Level, Output, OutputConfig, Pull},
+    rng::Rng,
     spi::{
         master::{Config, Spi},
         Mode,
@@ -69,6 +76,21 @@ fn poll_wifi() {
     });
 }
 
+fn resolve_boot_config(cached: Option<String>) -> String {
+    if let Some(json) = cached {
+        match DeviceConfig::parse(&json) {
+            Ok(config) if config.validate_boot().is_ok() => {
+                log::info!("boot: using cached device config");
+                return json;
+            }
+            Err(e) => log::warn!("boot: cached config parse failed: {}", e),
+            Ok(_) => log::warn!("boot: cached config validation failed"),
+        }
+    }
+    log::info!("boot: using embedded device.json");
+    String::from(DEVICE_JSON)
+}
+
 fn init_wifi(
     radio: &'static esp_radio::Controller<'static>,
     wifi_periph: esp_hal::peripherals::WIFI<'static>,
@@ -96,6 +118,7 @@ fn start_apps_loop(
     loop {
         poll_wifi();
         poll_stack();
+        poll_hub();
         manager.tick_once(displays);
         embassy_time::block_for(embassy_time::Duration::from_millis(20));
     }
@@ -134,7 +157,7 @@ async fn main(_spawner: Spawner) {
     diag::log_heap("after-init-heap");
     log::info!("heap: 232 KiB internal + 8 MiB PSRAM; UI rendered in 16-row tiles");
     alloc_policy::log_policy();
-    log::info!("espdisplay: boot ({} displays)", NUM_DISPLAYS);
+    log::info!("dashdock: boot ({} displays)", NUM_DISPLAYS);
 
     let dc = Output::new(peripherals.GPIO40, Level::High, OutputConfig::default());
     let rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
@@ -181,7 +204,7 @@ async fn main(_spawner: Spawner) {
     }
 
     // Paint boot UI before radio init (otherwise screens stay black if radio blocks).
-    let mut early_loader = setup_screen::WifiBootLoader::new("espdisplay");
+    let mut early_loader = setup_screen::WifiBootLoader::new("dashdock");
     early_loader.set_phase(setup_screen::WifiBootPhase::Radio);
     early_loader.tick(&mut displays);
 
@@ -208,7 +231,12 @@ async fn main(_spawner: Spawner) {
     init_disconnect_tracking();
 
     let mut wifi_periph = Some(peripherals.WIFI);
+    let mut rng = Rng::new();
     flash_slot::init(peripherals.FLASH);
+    let _device_id = flash_slot::with_flash(|flash| device_id::ensure(flash, &mut rng));
+    let boot_config_json = resolve_boot_config(
+        flash_slot::with_flash(cached_config::load),
+    );
     let stored_creds = flash_slot::with_flash(wifi_creds::load);
 
     let mut wifi_inited = false;
@@ -217,7 +245,7 @@ async fn main(_spawner: Spawner) {
     // claims its internal-only driver memory.
     let precompiled = if stored_creds.is_some() {
         diag::log_phase("screen manager precompile");
-        match PrecompiledScreens::from_device_json() {
+        match PrecompiledScreens::from_json(&boot_config_json) {
             Ok(p) => {
                 diag::log_heap("after-precompile");
                 Some(p)
@@ -295,13 +323,22 @@ async fn main(_spawner: Spawner) {
                         poll_stack();
                         let _ = manager.boot_paint_one(&mut displays);
                         loader.tick_masked(&mut displays, &manager.loader_mask());
-                        Timer::after_millis(80).await;
+                        Timer::after_millis(33).await;
                     }
                     diag::log_phase("all apps bootstrapped");
 
                     diag::log_phase("activating network stack");
                     if let Ok(Ok(())) = slot::with_wifi(|wifi| activate(wifi)) {
                         log::info!("network stack active");
+                        hub_init();
+                        // Sync hub config (set_config) before first full repaint.
+                        for _ in 0..60 {
+                            poll_wifi();
+                            poll_stack();
+                            poll_hub();
+                            manager.poll_hub_updates(&mut displays);
+                            Timer::after_millis(50).await;
+                        }
                         diag::log_heap("net-active");
                     } else {
                         log::warn!("network stack skipped");

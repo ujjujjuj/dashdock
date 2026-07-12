@@ -1,34 +1,89 @@
-# espdisplay Design System
+# dashdock Design System
 
-Design tokens and UI patterns for **176×220** portrait dashboards on ILI9225 panels.
+Design tokens and UI patterns for **176×220** portrait dashboards on ILI9225 panels, plus the **admin web portal**.
 
-**Default theme:** `hearth` — warm, low-contrast, comfortable for 24/7 displays.
+**Default theme:** `neon` — dashdock brand cyber (platform default). For 24/7 always-on use, prefer `hearth` or `paper`.
 
 ## Principles
 
 1. **Semantic tokens** — apps use names (`text_primary`, `accent`), not raw hex.
 2. **Declarative layout** — `ui.json` describes structure; Rhai supplies bindings.
-3. **Per-app themes** — set `"theme"` in `ui.json` or override per screen later.
+3. **Per-app themes** — set `"theme"` in `ui.json`; hub admin `change_theme` overrides globally.
 4. **Safe margins** — 12px horizontal, 10px vertical; content width 152px.
+5. **Two type systems** — Sora on web; classic 8×8 bitmap on TFT (see Typography).
+
+## Brand
+
+| Asset | Path | Use |
+|-------|------|-----|
+| Portrait logo (wordmark) | `logos/Logo with text square.svg` | Boot loader, provisioning screen |
+| Landscape logo | `logos/Logo with text landscape.svg` | Web, docs |
+| Icon only | `logos/Logo Only.svg` | Favicon, compact marks |
+
+### Brand colors
+
+| Token | Hex | Use |
+|-------|-----|-----|
+| `brand_bg` | `#0B0F14` | Logo background, boot loader surface |
+| `brand_accent` | `#4DA3FF` | Logo tiles, primary brand accent |
+
+The `neon` theme maps to these brand tokens (`bg`, `accent`). Regenerate the on-device logo with:
+
+```bash
+./scripts/gen-assets.sh
+```
+
+Output: `assets/logo_portrait.bin` (176×220 RGB565, embedded in firmware).
+
+## Typography
+
+| Surface | Font | Notes |
+|---------|------|-------|
+| **Admin portal** (`admin/`) | [Sora](https://fonts.google.com/specimen/Sora) | Self-hosted at `admin/public/fonts/Sora-Variable.ttf` |
+| **Theme editor** (`tools/theme-editor.html`) | Sora via Google Fonts CDN | |
+| **TFT displays** (ESP) | Classic **8×8 bitmap** | Fixed glyph table in `src/ui/font.rs`; `bold12` adds weight at render time; `mono20` is 2× scale |
+
+Sora is geometric and reads well on retina screens. The TFT uses a purpose-built 8×8 bitmap font — rasterized TTF glyphs were too sparse and illegible on the panels.
+
+### TFT font styles (`ui.json`)
+
+| Name | Use |
+|------|-----|
+| `normal8` | Labels, body |
+| `bold12` | Titles |
+| `mono20` | Time, large numbers |
+
+Styles are defined in `src/ui/font.rs` — edit the `FONT8X8` table directly if needed.
 
 ## Themes
 
-Set in `ui.json`: `"theme": "hearth"` (default).
+Set in `ui.json`: `"theme": "neon"` (default). Hub admin `change_theme` overrides all screens globally.
 
 **Visual editor:** open [`tools/theme-editor.html`](../tools/theme-editor.html) in a browser.
 
 | ID | Mood | Best for |
 |----|------|----------|
-| `hearth` | Calm, cozy, Kindle-like | **Default** — always-on dashboards |
+| `neon` | dashdock brand cyber | **Default** — demos, short sessions |
+| `hearth` | Calm, cozy, Kindle-like | Always-on dashboards |
 | `slate` | Serious, VS Code / GitHub | Professional data |
 | `paper` | Warm cream e-reader | Daytime, printed feel |
 | `forest` | Nature, relaxing | Weather, outdoor |
 | `midnight` | Spacecraft, terminal | Night, single accent pop |
-| `neon` | Cyberpunk, high contrast | Short demos only — tiring 24/7 |
 
 Aliases: `"dark"` → `slate`, `"pastel"` → `paper`.
 
-### Hearth (default)
+### Neon (brand default)
+
+| Token | Hex |
+|-------|-----|
+| `bg` | `#0B0F14` |
+| `surface` | `#121820` |
+| `text_primary` | `#FFFFFF` |
+| `accent` | `#4DA3FF` |
+| `accent_dim` | `#3878C8` |
+| `success` | `#39FF14` |
+
+### Hearth
 
 | Token | Hex |
 |-------|-----|
@@ -83,17 +138,6 @@ Aliases: `"dark"` → `slate`, `"pastel"` → `paper`.
 | `accent` | `#58B7FF` |
 | `success` | `#4EC28D` |
 
-### Neon
-
-| Token | Hex |
-|-------|-----|
-| `bg` | `#111111` |
-| `surface` | `#1A1A1A` |
-| `text_primary` | `#FFFFFF` |
-| `accent` | `#00E5FF` |
-| `accent_dim` | `#BB86FC` |
-| `success` | `#39FF14` |
-
 Full token tables live in `src/ui/theme.rs`.
 
 ## Layout (176×220)
@@ -120,14 +164,6 @@ Full token tables live in `src/ui/theme.rs`.
 | `progress` | 0–100 bar |
 | `analog_clock` | Round face + hands |
 
-### Text fonts
-
-| Name | Use |
-|------|-----|
-| `normal8` | Labels |
-| `bold12` | Titles |
-| `mono20` | Time, large numbers |
-
 ## Rhai bindings
 
 Use semantic color tokens in `ctx.set`:
@@ -141,6 +177,17 @@ ctx.set("temp_color", "warning");
 
 ```
 apps/<id>/
-  ui.json    # "theme": "hearth"
+  ui.json    # "theme": "neon"
   app.rhai
 ```
+
+## Asset generation
+
+```bash
+./scripts/gen-assets.sh   # fonts + logo + TFT glyph table
+./scripts/build.sh        # runs gen-assets, then firmware build
+```
+
+| Script | Output |
+|--------|--------|
+| `tools/gen_logo.py` | `assets/logo_portrait.bin` (RGB565) |

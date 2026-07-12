@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use rhai::{CustomType, Dynamic, Map, TypeBuilder};
 
-use super::net::{http_get, HttpResponse};
+use super::net::{http_get, hub_connected, hub_rpc, HttpResponse, RpcResponse};
 use super::wall_clock;
 
 /// Per-screen script context — bindings feed the UI renderer.
@@ -97,6 +97,20 @@ impl AppContext {
         wall_clock::ingest_http_date(resp.date_unix);
         resp.to_rhai_map()
     }
+
+    pub fn hub_connected(&self) -> bool {
+        hub_connected()
+    }
+
+    /// RPC to LAN hub. `params_json` is a JSON object string, e.g. `"{}"` or `"{\"city\":\"bangalore\"}"`.
+    /// `version` empty string → server default 0.0.1.
+    pub fn rpc(&self, method: &str, version: &str, params_json: &str) -> Map {
+        if !self.allows("hub.rpc") {
+            return RpcResponse::err("hub.rpc not allowed in manifest").to_rhai_map();
+        }
+        let ver = if version.is_empty() { None } else { Some(version) };
+        hub_rpc(method, ver, params_json).to_rhai_map()
+    }
 }
 
 impl CustomType for AppContext {
@@ -115,6 +129,10 @@ impl CustomType for AppContext {
         builder.with_fn("date_line", |ctx: &mut Self| ctx.date_line());
         builder.with_fn("log", |ctx: &mut Self, msg: Dynamic| ctx.log(msg));
         builder.with_fn("http_get", |ctx: &mut Self, url: &str| ctx.http_get(url));
+        builder.with_fn("hub_connected", |ctx: &mut Self| ctx.hub_connected());
+        builder.with_fn("rpc", |ctx: &mut Self, method: &str, version: &str, params_json: &str| {
+            ctx.rpc(method, version, params_json)
+        });
     }
 }
 

@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
-    "hono": "^4.7.11"
+    "hono": "^4.7.11",
+    "mongodb": "^6.17.0",
+    "mongodb-memory-server": "^10.1.4"
   },
   "devDependencies": {
     "@types/bun": "latest",

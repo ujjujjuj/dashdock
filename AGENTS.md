@@ -1,4 +1,4 @@
-# espdisplay — Agent Guide
+# dashdock — Agent Guide
 
 ESP32-S3 driving **4 independent ILI9225 TFT panels** (176×220 each). The **display driver layer is done**; the project is building a **scriptable app platform** on top.
 
@@ -13,15 +13,17 @@ Each screen runs an independent **app** (stocks, weather, clock, …). Apps are 
 | Done | In progress / planned |
 |------|------------------------|
 | 4× display init over shared SPI + DMA | LittleFS app storage partition |
-| Per-display CS routing | Admin HTTP server (WiFi) |
-| Fast full-frame blit (~30 Hz × 4) | App upload + config CRUD endpoints |
-| `FrameBuffer` CPU-side RGB565 buffer | Firmware OTA (`POST /admin/firmware`) |
-| Platform module skeleton | `image` widget + partial blit |
-| `ui.json` renderer (text, rect) | |
+| Per-display CS routing | On-device admin HTTP (app upload, `device.json`) |
+| Tiled 16-row blit (~30 Hz × 4 capable) | Firmware OTA (`POST /admin/firmware`) |
+| `ui.json` renderer (text, rect, panel, …) | `image` widget + partial blit |
 | Rhai runtime + sandboxed `ctx` API | |
-| Embedded clock demo on 4 screens | |
+| Embedded apps on 4 screens | |
 | **BLE WiFi provisioning** (scan, creds, status) | |
 | **`ctx.http_get`** (smoltcp, manifest-gated) | |
+| **LAN hub server** (Bun+Hono, SSE + versioned RPC) | |
+| **Admin web portal** (Vite+shadcn, live device SSE) | |
+| **ESP hub client** (SSE reconnect, `hub_events` processors) | |
+| **`ctx.rpc` / `ctx.hub_connected`** (manifest-gated) | |
 
 ---
 
@@ -46,34 +48,39 @@ Each screen runs an independent **app** (stocks, weather, clock, …). Apps are 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Platform firmware (Rust, esp-hal, no_std + alloc)          │
-│  ┌──────────┐ ┌────────────┐ ┌─────────┐ ┌──────────────┐  │
-│  │ Admin    │ │ ScreenMgr  │ │ UI      │ │ Rhai bridge  │  │
-│  │ HTTP API │ │ ×4 screens │ │ renderer│ │ (app.rhai)   │  │
-│  └────┬─────┘ └─────┬──────┘ └────┬────┘ └──────┬───────┘  │
-│       │             │             │              │         │
-│  ┌────┴─────┐       │             │              │         │
-│  │ BLE prov │       │             │              │         │
-│  │ (WiFi)   │       │             │              │         │
-│  └────┬─────┘       │             │              │         │
-│       ▼             ▼             ▼              ▼         │
-│  flash creds   device.json    FrameBuffer    bindings     │
-│  /apps/*                                        │         │
-└──────────────────────────────────────────────────┼─────────┘
-                                                   ▼
-                                          4× Ili9225 blit
+┌──────────────────────────────────────────────────────────────────────┐
+│  Platform firmware (Rust, esp-hal, no_std + alloc)                   │
+│  ┌──────────┐ ┌────────────┐ ┌─────────┐ ┌──────────────┐           │
+│  │ On-device│ │ ScreenMgr  │ │ UI      │ │ Rhai bridge  │           │
+│  │ admin    │ │ ×4 screens │ │ renderer│ │ (app.rhai)   │  (stubs)  │
+│  └────┬─────┘ └─────┬──────┘ └────┬────┘ └──────┬───────┘           │
+│       │             │             │              │                   │
+│  ┌────┴─────┐ ┌─────┴──────┐      │       ┌──────┴───────┐           │
+│  │ BLE prov │ │ hub client │      │       │ hub_events   │           │
+│  │ (WiFi)   │ │ SSE + RPC  │      │       │ (admin cmds) │           │
+│  └────┬─────┘ └─────┬──────┘      │       └──────────────┘           │
+│       ▼             ▼             ▼              ▼                   │
+│  flash creds   LAN hub SSE    device.json    bindings                │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                │  WiFi LAN
+                                ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│  Hub server (Bun + Hono) — server/  @ 192.168.1.2:3847             │
+│  /hub/events (ESP SSE)  /hub/rpc  /admin/*  /admin/events (UI SSE)  │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                ▼
+                    Admin portal (Vite) — admin/  @ :5173
 ```
 
-**OTA model:** day-to-day updates go through admin HTTP — upload app bundles and edit screen routing. Firmware reflash is rare.
+**OTA model:** day-to-day app updates via on-device admin HTTP (planned) or embedded bundles. **Live control & shared backend data** via LAN hub (SSE + RPC). Firmware reflash is rare.
 
-**Network bootstrap:** before WiFi credentials exist, the device advertises as **`espdisplay`** over BLE. Use `scripts/ble/*.sh` to scan APs, send SSID/password, and read link status. Credentials persist in the `storage` flash partition. After WiFi is up, the LAN admin HTTP API (Phase 3) takes over for app/config management.
+**Network bootstrap:** before WiFi credentials exist, the device advertises as **`dashdock`** over BLE. Use `scripts/ble/*.sh` to provision. After WiFi is up, the device connects to the **LAN hub** (`poll_hub`) and can use `ctx.http_get` / `ctx.rpc`.
 
 **Render loop (dashboard cadence, not 30 Hz demo):**
 
-1. For each screen: if tick due → run `on_tick` in Rhai → update bindings.
-2. If dirty → render `ui.json` + bindings into a shared 16-row tile → `blit_rows`, repeated from top to bottom.
-3. Poll WiFi driver + smoltcp stack (`poll_stack`) for DHCP/DNS used by `ctx.http_get`.
+1. `poll_wifi()` + `poll_stack()` + **`poll_hub()`** (SSE read, reconnect with exp backoff to 60s).
+2. For each screen: if tick due → run `on_tick` in Rhai → update bindings.
+3. If dirty → render `ui.json` + bindings into a shared 16-row tile → `blit_rows`, repeated from top to bottom.
 
 ---
 
@@ -96,15 +103,17 @@ src/
 │   ├── ble/                    # BLE GATT WiFi provisioning
 │   │   ├── gatt.rs
 │   │   └── protocol.rs
-│   ├── net/                    # WiFi + smoltcp HTTP
+│   ├── net/                    # WiFi + smoltcp + hub client
 │   │   ├── wifi.rs
 │   │   ├── connect.rs
-│   │   ├── stack.rs            # DHCP, DNS, blocking http_get
+│   │   ├── stack.rs            # DHCP, DNS, http_get/post, hub TCP
+│   │   ├── hub.rs              # SSE link, RPC client, reconnect
+│   │   ├── hub_events.rs       # admin command processors
 │   │   └── slot.rs
 │   ├── storage/                # flash-backed WiFi credentials
 │   │   ├── wifi_creds.rs
 │   │   └── slot.rs
-│   └── admin/                  # HTTP admin API (stubs → full impl)
+│   └── admin/                  # On-device HTTP admin API (stubs → Phase 3)
 │       ├── mod.rs
 │       ├── auth.rs
 │       ├── apps.rs
@@ -113,15 +122,36 @@ src/
     ├── mod.rs
     ├── descriptor.rs           # ui.json schema
     ├── renderer.rs             # widgets → FrameBuffer
+    ├── theme.rs                  # semantic palettes (default: neon)
     ├── color.rs
     └── font.rs
+
+server/                         # LAN hub (Bun + Hono + TypeScript)
+├── src/
+│   ├── index.ts                # /hub/events, /hub/rpc (idleTimeout: 0 for SSE)
+│   ├── events.ts               # **Hub SSE protocol v1** — types + event builders
+│   ├── clients.ts              # ESP SSE sessions, theme/name persistence
+│   ├── config.ts               # port 3847, espHubHost 192.168.1.2
+│   ├── admin/                  # REST + SSE for admin portal
+│   │   ├── routes.ts
+│   │   ├── commands.ts         # change_theme → push admin_command
+│   │   └── broadcast.ts        # admin SSE fan-out
+│   └── rpc/
+│       ├── registry.ts
+│       ├── versions.ts
+│       └── functions/          # ping, get_weather, get_theme, set_theme, …
+
+admin/                          # Admin web portal (Vite + React + shadcn)
+├── src/
+│   ├── App.tsx
+│   └── lib/api.ts
 
 apps/                           # Reference bundles (also embedded in firmware for dev)
 ├── clock/
 │   ├── manifest.json
 │   ├── ui.json
 │   └── app.rhai
-├── http-demo/                  # ctx.http_get example (worldtimeapi.org)
+├── http-demo/                  # ctx.http_get example
 │   ├── manifest.json
 │   ├── ui.json
 │   └── app.rhai
@@ -131,13 +161,21 @@ tools/gen_sprites.py            # PNG → RGB565 .bin assets
 tools/rhai-lint/                # Host-side Rhai compile checker
 scripts/build.sh
 scripts/flash.sh
+scripts/hub.sh                  # start LAN hub server
+scripts/admin.sh                # start admin web portal
 scripts/lint-rhai.sh            # Check all apps/*/app.rhai (also runs in build.sh)
-scripts/ble/                  # BLE provisioning CLI
-  setup.sh                    # pip install bleak
-  provision.sh                # interactive: status → scan → credentials
+scripts/ble/                    # BLE provisioning CLI
+  setup.sh
+  provision.sh
   provision.py
   ble_common.py
   requirements.txt
+
+docs/
+├── hub-and-admin.md            # Hub server + admin portal reference
+├── authoring-hub-extensions.md # How to add RPC methods & admin commands
+├── design-system.md
+└── agent-handoff.md
 ```
 
 ---
@@ -195,13 +233,14 @@ Each app lives at `/apps/<id>/` (or embedded equivalent):
 | `id` | Directory name, referenced in `device.json` |
 | `version` | Semver for admin listing |
 | `refresh_sec` | Minimum seconds between `on_tick` calls |
-| `apis` | Allowed platform APIs: `http.get`, `storage.kv` (enforced later) |
+| `apis` | Allowed platform APIs: `http.get`, `hub.rpc`, `storage.kv` (enforced later) |
 
 ### `ui.json` — declarative layout (no code)
 
 ```json
 {
-  "background": "#0a0a12",
+  "theme": "neon",
+  "background": "bg",
   "widgets": [
     { "type": "text", "id": "title", "x": 8, "y": 8, "font": "bold12", "bind": "title" },
     { "type": "text", "id": "time", "x": 8, "y": 40, "font": "mono20", "bind": "time", "color_bind": "time_color" },
@@ -209,6 +248,8 @@ Each app lives at `/apps/<id>/` (or embedded equivalent):
   ]
 }
 ```
+
+Default `"theme"`: **`neon`**. Hub `change_theme` admin command sets a **global override** on all screens (see `docs/hub-and-admin.md`).
 
 **Widget types (v1):** `text`, `rect`. **Planned:** `image`, `line`, `bar`.
 
@@ -244,7 +285,9 @@ fn on_tick(ctx) {
 | `ctx.config(key)` | Per-screen config from `device.json` |
 | `ctx.elapsed_secs()` | **Local time** as seconds since midnight (0–86399), synced from worldtimeapi.org at boot when WiFi is up; falls back to boot uptime if sync fails |
 | `ctx.log(msg)` | Serial log |
-| `ctx.http_get(url)` | HTTP GET (`http://` only). Returns map `{ status, body, error? }`. On success, `error` key is absent (use `resp["error"] != ()`). Requires `"http.get"` in manifest `apis`. Blocking, 10s timeout, body capped at 2048 bytes. |
+| `ctx.http_get(url)` | HTTP GET (`http://` only). Returns map `{ status, body, error? }`. Requires `"http.get"` in manifest. Blocking, 10s timeout, body capped at 2048 bytes. |
+| `ctx.hub_connected()` | `true` if LAN hub SSE socket is open |
+| `ctx.rpc(method, version, params_json)` | Hub RPC (`POST /hub/rpc`). `version` `""` → `0.0.1`. Returns `{ ok, body, error? }`. Requires `"hub.rpc"` in manifest. Blocking. |
 
 **`ctx.http_get` response map:**
 
@@ -265,7 +308,26 @@ if resp["error"] != () {
 }
 ```
 
-Network stack (`platform/net/stack.rs`): after WiFi STA connects, `activate()` hands the `WifiDevice` to smoltcp for DHCP. The main loop calls `poll_stack()` alongside `poll_wifi()`. `http_get` is blocking — it runs DHCP wait, DNS resolve, and a single TCP fetch on the executor thread; keep `refresh_sec` ≥ 30 for network apps.
+Network stack (`platform/net/stack.rs`): after WiFi STA connects, `activate()` hands the `WifiDevice` to smoltcp for DHCP. Main loop calls `poll_stack()` and **`poll_hub()`**. `http_get` and `hub_rpc` are blocking.
+
+**Hub RPC example:**
+
+```rust
+let resp = ctx.rpc("get_weather", "", "{\"city\":\"bangalore\"}");
+if resp["ok"] {
+    ctx.set("wx", resp["body"]);
+}
+```
+
+**Hub RPC from host (curl):**
+
+```bash
+curl -X POST http://192.168.1.2:3847/hub/rpc \
+  -H 'Content-Type: application/json' \
+  -d '{"method":"ping","client_id":"<mac>","params":{"message":"hi"}}'
+```
+
+Versioning: see `docs/authoring-hub-extensions.md`. Default hub host in firmware: `192.168.1.2:3847` (`HUB_HOST` in `hub.rs`).
 
 Rhai engine limits: max operations, no `eval`, no modules, no floats (`only_i32` + string formatting in script).
 
@@ -295,7 +357,7 @@ Rhai engine limits: max operations, no `eval`, no modules, no floats (`only_i32`
 
 ## BLE WiFi provisioning (Phase 2a — done)
 
-Device advertises as **`espdisplay`**. GATT service `12345678-1234-5678-1234-56789abcdef0`:
+Device advertises as **`dashdock`**. GATT service `12345678-1234-5678-1234-56789abcdef0`:
 
 | Characteristic UUID | Access | Action |
 |---------------------|--------|--------|
@@ -323,9 +385,119 @@ Device advertises as **`espdisplay`**. GATT service `12345678-1234-5678-1234-567
 
 ---
 
-## Admin HTTP API
+## LAN hub server & admin portal (done)
 
-LAN-only admin server. All `/admin/*` routes require `Authorization: Bearer <token>`.
+Host-side services on the dev machine (same WiFi as ESP). **Not** the on-device `platform/admin/` stubs.
+
+```bash
+./scripts/hub.sh      # :3847 — ESP SSE + RPC + admin API
+./scripts/admin.sh    # :5173 — web UI (proxies /admin → hub)
+```
+
+| Component | Docs |
+|-----------|------|
+| Hub API, SSE, RPC, admin events | `docs/hub-and-admin.md` |
+| Add RPC method or admin command | `docs/authoring-hub-extensions.md` |
+
+### Hub SSE protocol v1
+
+**Canonical source:** `server/src/events.ts` (`EVENT_V = 1`). All server→client SSE messages use the same envelope — discriminate on `event`:
+
+```json
+{ "v": 1, "event": "<name>", "ts": <ms_since_epoch>, ... }
+```
+
+| `event` | Audience | When | Key fields |
+|---------|----------|------|------------|
+| `client_connect` | ESP + admin UI | ESP opens `/hub/events` | `client_id`, `session`, `replaced`, `name`, `theme`, `pin`, `connected_at` |
+| `client_disconnect` | admin UI | ESP SSE closes | `client_id`, `session` |
+| `client_update` | admin UI | Theme change, rename, command ack | same metadata as connect (no `replaced`) |
+| `clients_snapshot` | admin UI | Browser opens `/admin/events`; also after ESP reconnect | `clients: [...]` |
+| `admin_command` | ESP only | Admin UI or RPC pushes a command | `client_id`, `command`, `params` |
+
+**Client metadata** (`ClientMeta`): `client_id` (MAC), `session` (monotonic per reconnect), `name` (default `dashdock`), `theme` (default `neon`), `pin`, `connected_at`.
+
+### Event flows
+
+**ESP connect** (`GET /hub/events?client_id=<mac>`):
+
+```
+ESP hub_connect ──► server registerClient (session++)
+                 ──► SSE push client_connect ──► ESP hub_events::dispatch
+                 ──► broadcast client_connect + clients_snapshot ──► admin UI
+```
+
+**Admin theme change** (`POST /admin/command`):
+
+```
+Admin UI Apply ──► dispatchAdminCommand("change_theme")
+                ──► setClientTheme (server RAM)
+                ──► pushToClient admin_command ──► ESP hub_events
+                ──► Theme::set_global_theme + remember_preference
+                ──► REDRAW_ALL → screen_manager marks all screens dirty
+                ──► notifyDeviceUpdated ──► admin UI client_update
+```
+
+**`change_theme` envelope (ESP):**
+
+```json
+{
+  "v": 1,
+  "event": "admin_command",
+  "ts": 1730000000000,
+  "client_id": "aa:bb:cc:dd:ee:ff",
+  "command": "change_theme",
+  "params": { "theme": "hearth" }
+}
+```
+
+Themes: `hearth`, `slate`, `paper`, `forest`, `midnight`, `neon` (default).
+
+### Firmware event processors
+
+Entry: `src/platform/net/hub_events.rs` → `dispatch()` — reads `event` field only (v1, no legacy `type`).
+
+| `event` / command | Side effects |
+|-------------------|--------------|
+| `client_connect` | Log session; apply `theme` from hub metadata (sync on reconnect) |
+| `admin_command` / `change_theme` | `Theme::set_global_theme`, `Theme::remember_preference` (RAM), all screens redraw |
+
+Renderer: `Theme::resolve_ui()` in `ui/renderer.rs` uses global override when set; `ui.json` `"theme"` is fallback.
+
+Serial logs to expect after flash:
+
+```
+hub: sse client_connect
+hub: change_theme -> hearth        # on admin Apply
+hub: sse admin_command
+```
+
+### Session & reconnect
+
+- Each `client_id` gets a monotonic **`session`** on every SSE open (`clients.ts`).
+- `unregisterClient(clientId, session)` only removes if session matches — prevents stale handler from deleting a newer connection after fast reconnect.
+- On every ESP connect, hub broadcasts **`clients_snapshot`** to heal admin UI state.
+- ESP reconnect: exponential backoff 1s → 60s max (`hub.rs`). No app-level pings — TCP close + abort signal.
+
+### Hub gotchas
+
+- **Bun `idleTimeout`:** default 10s kills SSE streams. Hub sets `idleTimeout: 0` in `server/src/index.ts` — required for persistent connections.
+- **Push requires open SSE:** `pushToClient` returns false if device offline; admin command throws `"device offline or SSE disconnected"`.
+- **Firmware must match v1:** ESP must be flashed with current `hub_events.rs` (parses `event`, not `type`). After hub/protocol changes: `./scripts/build.sh && ./scripts/flash.sh`.
+- **Hub host:** firmware hardcodes `HUB_HOST = "192.168.1.2"` (`hub.rs`); server binds `0.0.0.0:3847` (`config.ts`).
+- **Two admin systems:** LAN hub admin portal (`admin/` + `server/`) ≠ on-device `platform/admin/` stubs (Phase 3).
+
+### Admin portal
+
+- Subscribes to `GET /admin/events` via `EventSource`; parses v1 events in `admin/src/lib/api.ts` (`parseAdminEvent` → `applyAdminEvent`).
+- Device cards: name, MAC, theme picker, **Apply** → `POST /admin/command`.
+- `GET /admin/devices` snapshot on load; SSE keeps list live.
+
+---
+
+## On-device admin HTTP API (planned — Phase 3)
+
+LAN-only server on the ESP. All `/admin/*` routes require `Authorization: Bearer <token>`.
 
 ### Apps
 
@@ -395,8 +567,9 @@ Pixel format: 2 bytes RGB565 big-endian. Tile-local offset: `(local_y * FRAME_WI
 | **1** | Platform skeleton, ui renderer, Rhai runtime, embedded clock on 4 screens | **Done** |
 | **2a** | BLE WiFi provisioning + flash credential storage + host scripts | **Done** |
 | **2** | LittleFS partition + load apps/config from flash | Planned |
-| **3** | WiFi STA + admin HTTP (config CRUD, app upload) | Planned |
+| **3** | WiFi STA + on-device admin HTTP (config CRUD, app upload) | Planned |
 | **4** | `ctx.http_get` + real network data in apps | **Done** (`apps/http-demo`) |
+| **4b** | LAN hub (SSE + RPC) + admin portal + `hub_events` | **Done** |
 | **5** | Firmware OTA, `image` widget, partial blit | Planned |
 
 ---
@@ -406,12 +579,13 @@ Pixel format: 2 bytes RGB565 big-endian. Tile-local offset: `(local_y * FRAME_WI
 1. Create `apps/<id>/manifest.json`, `ui.json`, `app.rhai`.
 2. Implement `on_load` and `on_tick`; use only documented `ctx` methods.
 3. Run `./scripts/lint-rhai.sh` — catches Rhai syntax errors before flash.
-4. If the app uses network data, add `"apis": ["http.get"]` to `manifest.json`.
+4. If the app uses direct HTTP, add `"apis": ["http.get"]`. For hub RPC, add `"hub.rpc"`.
 5. Bind all dynamic UI through `ctx.set` → `ui.json` `bind` / `color_bind`.
 6. Optional assets: `tools/gen_sprites.py` → `assets/*.bin` (when `image` widget exists).
-7. Test via `POST /admin/apps/<id>/validate` (when admin API is live).
-8. Assign to a screen: `PATCH /admin/screens/0` with `{ "app": "<id>", "config": {...} }`.
-9. Do **not** modify Rust unless adding a new platform API or widget type.
+7. Test via on-device `POST /admin/apps/<id>/validate` (when Phase 3 admin API is live).
+8. Assign to a screen: edit `apps/device.json` (embedded) or `PATCH /admin/screens/0` (when live).
+9. For new hub RPC or admin commands, follow `docs/authoring-hub-extensions.md` — add builder in `server/src/events.ts`, processor in `hub_events.rs`, handler in `server/src/admin/commands.ts`.
+10. Do **not** modify Rust unless adding a new platform API, widget type, or hub event processor.
 
 ---
 
@@ -421,6 +595,8 @@ Pixel format: 2 bytes RGB565 big-endian. Tile-local offset: `(local_y * FRAME_WI
 ./scripts/lint-rhai.sh          # Rhai only (fast, runs on host)
 ./scripts/build.sh              # lint + firmware build
 ./scripts/flash.sh
+./scripts/hub.sh                # LAN hub server (dev machine)
+./scripts/admin.sh              # admin web portal
 ```
 
 Requires esp-rs toolchain (`rust-toolchain.toml` → `channel = "esp"`).
@@ -450,6 +626,8 @@ Requires esp-rs toolchain (`rust-toolchain.toml` → `channel = "esp"`).
 - Never call `wifi::new` inside `critical_section::with`.
 - One shared 16-row `FrameBuffer` tile; render and blit screens sequentially to save RAM.
 - Keep `drivers/` thin — no GUI primitives in ili9225/.
+- **Hub SSE:** Bun `idleTimeout: 0` on hub server; ESP `poll_hub()` must run every main-loop iteration for pushed events to arrive.
+- **Hub theme:** global override in `theme.rs`; hub `change_theme` triggers `REDRAW_ALL` — screens redraw on next `tick_once`, not instant mid-frame.
 - **Rhai scripts:** no `let mut`, no floats, integers are `i32`. String `.parse()` is **not** available — use `parse_int("42")` (registered in the engine). Run `./scripts/lint-rhai.sh` before flash — compiles **and dry-runs** `on_load`/`on_tick` with mock `ctx`.
 
 ---
